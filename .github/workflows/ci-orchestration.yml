@@ -178,7 +178,7 @@ jobs:
     # this workflow reports as a push — so this is "on the default branch, and
     # only there" without a second condition on github.ref to keep in step.
     if: github.event_name == 'push'
-    uses: pedromvgomes/gt/.github/workflows/reusable-lydite-baseline.yml@v2
+    uses: pedromvgomes/gt/.github/workflows/reusable-lydite-baseline.yml@v3
     # Deliberately absent from ci-gate's needs. A push to the default
     # branch has nothing left to merge, so the gate there is informational; a
     # baseline that failed to record is worth a red job, not a red gate on a
