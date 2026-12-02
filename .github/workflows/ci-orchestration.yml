@@ -157,7 +157,7 @@ jobs:
     # when a dependency fails, since a real referral verdict on a failing tree
     # is more useful than none.
     if: "!cancelled()"
-    uses: pedromvgomes/gt/.github/workflows/reusable-lydite.yml@v2
+    uses: pedromvgomes/gt/.github/workflows/reusable-lydite.yml@v3
     permissions:
       contents: read
       statuses: write
