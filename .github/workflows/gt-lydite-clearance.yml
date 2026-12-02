@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   clearance:
-    uses: pedromvgomes/gt/.github/workflows/reusable-lydite-clearance.yml@v2
+    uses: pedromvgomes/gt/.github/workflows/reusable-lydite-clearance.yml@v3
     permissions:
       contents: read
       statuses: write
