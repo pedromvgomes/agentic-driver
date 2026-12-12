@@ -2,6 +2,6 @@ module go.pedromvgomes.dev/agentic-driver
 
 go 1.26.6
 
-toolchain go1.26.9
+toolchain go1.27.5
 
 require golang.org/x/mod v0.43.0
