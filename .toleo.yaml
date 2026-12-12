@@ -1,0 +1,16 @@
+# toleo configuration: the modules of this repository that toleo
+# versions, releases and tags. Each module takes the defaults unless its entry
+# says otherwise. Written by "toleo init", which never rewrites it.
+version: 1
+pipeline:
+  stages:
+    build:
+      permissions:
+        statuses: read
+        pull-requests: read
+modules:
+  - path: source/agentic-driver
+    language: go
+    # The first release under the vanity module path; the tags before it (v0.10.1 and earlier)
+    # name the github.com path and stay where they are.
+    initial_version: v0.11.0

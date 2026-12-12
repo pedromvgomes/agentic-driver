@@ -9,4 +9,4 @@ useDefault = true
 [[allowlists]]
 description = "the fingerprint of Anthropic's public release-signing key, which the installer checks a manifest's signature against; it identifies a public key and grants nothing"
 targetRules = ["generic-api-key"]
-paths = ['''^claudecode/release\.go$''']
+paths = ['''^source/agentic-driver/claudecode/release\.go$''']

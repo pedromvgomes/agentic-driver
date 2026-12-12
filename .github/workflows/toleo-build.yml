@@ -1,0 +1,132 @@
+# toleo-build — this file is yours.
+# toleo created it once and will never modify or delete it again.
+#
+# The build stage of the toleo pipeline. toleo.yml calls it once for each module the release plan
+# lists, after the build of every module that one requires and before any tag of the module
+# exists, so a build that fails leaves no tag behind. It builds the files a release ships, such as
+# binaries and archives; a module whose release is only the tag builds nothing.
+#
+# toleo-scaffold-contract: 2
+#
+# The contract with toleo.yml:
+#
+# - It keeps `on: workflow_call` and the inputs `module`, `pending`, `unfinished` and `artifact`.
+#   toleo.yml calls it with all four, and fails when one is missing.
+# - It runs without credentials: toleo.yml passes it no secret, and its token holds exactly the
+#   permissions pipeline.stages.build in .toleo.yaml grants, `contents: read` and what that adds.
+#   This file declares no `permissions:` of its own, so it never narrows or widens that grant.
+# - `module` is the path of the module to build. `pending` and `unfinished` are the JSON arrays of
+#   that module's versions to build, the ones with no tag yet and the ones whose tag exists but
+#   whose Release is still a draft or missing. Each entry has `tag`, `module`, `path`, `version`,
+#   `level` and `commit`, the release commit to build at.
+# - It uploads one artifact, named by the input `artifact`, laid out `<tag>/<files>`, such as
+#   `libs/a/v0.2.0/a_linux_amd64.tar.gz`. The tag stage of the module attaches each tag's files to
+#   its draft Release.
+# - It reports the files it uploaded in the workflow output `assets`: a JSON array of their paths
+#   relative to the artifact root (`<tag>/<file>`), `[]` when it uploads nothing. The tag stage
+#   tags nothing unless exactly those files arrived, so a download that failed or came up short
+#   stops the release before any tag exists. A build that declares no output, or whose output is
+#   not a JSON array, is refused the same way. `upload-artifact` skips hidden files by default,
+#   so a dotfile listed here never arrives.
+# - It concludes `success` for every module the plan lists, a module it has nothing to build for
+#   included. The tag stage runs only after the module's build succeeded, so a build whose jobs
+#   all skip stops the module's release as a failed build would.
+#
+# The steps of a build, for one release commit:
+#
+#   - uses: actions/checkout@<sha>
+#     with:
+#       ref: <the entry's commit>
+#       persist-credentials: false
+#   - run: <build every entry into dist/<tag>/>
+#   - uses: actions/upload-artifact@<sha>
+#     with:
+#       name: ${{ inputs.artifact }}
+#       path: dist/
+#   - the job output `assets` set from the files copied into dist/, and the workflow output of
+#     the same name set to `${{ jobs.build.outputs.assets }}`.
+name: toleo-build
+
+on:
+  workflow_call:
+    inputs:
+      module:
+        description: The path of the module to build.
+        type: string
+        required: true
+      pending:
+        description: The versions of the module with no tag yet, as a JSON array.
+        type: string
+        default: '[]'
+      unfinished:
+        description: The tagged versions of the module whose Release is a draft or missing, as a JSON array.
+        type: string
+        default: '[]'
+      artifact:
+        description: The name of the artifact that holds the built files, laid out as <tag>/<files>.
+        type: string
+        required: true
+    outputs:
+      assets:
+        description: The files the build uploaded, as a JSON array of <tag>/<file> paths; [] for none.
+        value: ${{ jobs.build.outputs.assets }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      assets: ${{ steps.nothing.outputs.assets }}
+    steps:
+      # Refuses to tag a tree that never passed the gate. A release is an immutable Go module
+      # version, so a push to main that bypassed branch protection must not become one. Each entry
+      # of `pending` and `unfinished` is checked at its own release commit, which is not the commit
+      # the run was started for when a dispatch finishes an earlier release. The tree is attested
+      # when a gt/validated-tree status written by CI vouches for it on the commit or on the head of the
+      # merged pull request that produced it, as gt's reusable-attest reads it; ci-gate writes it.
+      # The token holds the statuses and pull-requests grants of pipeline.stages.build in
+      # .toleo.yaml.
+      - name: Check every release commit passed ci-gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PENDING: ${{ inputs.pending }}
+          UNFINISHED: ${{ inputs.unfinished }}
+        run: |
+          set -euo pipefail
+          commits="$(jq -rn --argjson pending "$PENDING" --argjson unfinished "$UNFINISHED" \
+            '($pending + $unfinished)[].commit' | sort -u)"
+          # A status counts when CI's own token wrote it: its creator is github-actions[bot].
+          # The statuses are collected before they are searched, so the search never closes the
+          # pipe on a paginated read.
+          attests() {
+            local descriptions
+            descriptions="$(gh api "repos/${REPO}/commits/$1/statuses" --paginate \
+              --jq '.[] | select(.context == "gt/validated-tree" and .state == "success" and .creator.login == "github-actions[bot]") | .description')"
+            grep -qxF "$2" <<< "$descriptions"
+          }
+          for commit in $commits; do
+            tree="$(gh api "repos/${REPO}/git/commits/${commit}" --jq .tree.sha)"
+            # The commit itself, or the head of the merged pull request whose merge produced it.
+            heads="$commit $(gh api "repos/${REPO}/commits/${commit}/pulls" \
+              | jq -r --arg commit "$commit" '.[] | select(.merged_at != null and .merge_commit_sha == $commit) | .head.sha')"
+            attested=false
+            for head in $heads; do
+              if attests "$head" "$tree"; then
+                attested=true
+                break
+              fi
+            done
+            if [[ "$attested" != "true" ]]; then
+              echo "::error::release commit ${commit} (tree ${tree}) has no passing gt/validated-tree attestation written by CI"
+              exit 1
+            fi
+            echo "release commit ${commit}: tree ${tree} passed ci-gate"
+          done
+
+      - id: nothing
+        name: Nothing to build
+        env:
+          MODULE: ${{ inputs.module }}
+        run: |
+          echo "toleo-build.yml builds nothing for ${MODULE}; its release is its tag."
+          echo 'assets=[]' >> "$GITHUB_OUTPUT"

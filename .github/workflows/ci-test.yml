@@ -13,6 +13,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    working-directory: source/agentic-driver
+
 jobs:
   test:
     name: test
@@ -25,8 +29,9 @@ jobs:
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version-file: source/agentic-driver/go.mod
           cache: true
+          cache-dependency-path: source/agentic-driver/go.sum
 
       # The driver spawns processes and reads their output from other
       # goroutines, so the race detector is the point rather than a nicety.
