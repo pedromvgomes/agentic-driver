@@ -81,8 +81,8 @@ jobs:
       # version, so a push to main that bypassed branch protection must not become one. Each entry
       # of `pending` and `unfinished` is checked at its own release commit, which is not the commit
       # the run was started for when a dispatch finishes an earlier release. The tree is attested
-      # when a gt/validated-tree status vouches for it on the commit or on the head of the pull
-      # request that produced it, as gt's reusable-attest reads it; ci-gate writes that status.
+      # when a gt/validated-tree status written by CI vouches for it on the commit or on the head of the
+      # merged pull request that produced it, as gt's reusable-attest reads it; ci-gate writes it.
       # The token holds the statuses and pull-requests grants of pipeline.stages.build in
       # .toleo.yaml.
       - name: Check every release commit passed ci-gate
@@ -95,20 +95,29 @@ jobs:
           set -euo pipefail
           commits="$(jq -rn --argjson pending "$PENDING" --argjson unfinished "$UNFINISHED" \
             '($pending + $unfinished)[].commit' | sort -u)"
+          # A status counts when CI's own token wrote it: its creator is github-actions[bot].
+          # The statuses are collected before they are searched, so the search never closes the
+          # pipe on a paginated read.
+          attests() {
+            local descriptions
+            descriptions="$(gh api "repos/${REPO}/commits/$1/statuses" --paginate \
+              --jq '.[] | select(.context == "gt/validated-tree" and .state == "success" and .creator.login == "github-actions[bot]") | .description')"
+            grep -qxF "$2" <<< "$descriptions"
+          }
           for commit in $commits; do
             tree="$(gh api "repos/${REPO}/git/commits/${commit}" --jq .tree.sha)"
-            heads="$commit $(gh api "repos/${REPO}/commits/${commit}/pulls" --jq '.[].head.sha')"
+            # The commit itself, or the head of the merged pull request whose merge produced it.
+            heads="$commit $(gh api "repos/${REPO}/commits/${commit}/pulls" \
+              | jq -r --arg commit "$commit" '.[] | select(.merged_at != null and .merge_commit_sha == $commit) | .head.sha')"
             attested=false
             for head in $heads; do
-              if gh api "repos/${REPO}/commits/${head}/statuses" --paginate \
-                  --jq '.[] | select(.context == "gt/validated-tree" and .state == "success") | .description' \
-                  | grep -qx "$tree"; then
+              if attests "$head" "$tree"; then
                 attested=true
                 break
               fi
             done
             if [[ "$attested" != "true" ]]; then
-              echo "::error::release commit ${commit} (tree ${tree}) has no passing gt/validated-tree attestation"
+              echo "::error::release commit ${commit} (tree ${tree}) has no passing gt/validated-tree attestation written by CI"
               exit 1
             fi
             echo "release commit ${commit}: tree ${tree} passed ci-gate"

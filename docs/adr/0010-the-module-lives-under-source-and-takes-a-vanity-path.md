@@ -21,8 +21,16 @@ tag from a merged release pull request.
 
 `toleo-build.yml` checks, before any tag exists, that the tree of every release commit in
 `pending` and `unfinished` carries a passing `gt/validated-tree` status, on the commit or on the head
-of the pull request that produced it. A tag is an immutable Go module version, so a tree that never
-passed `ci-gate` is refused however it reached `main`.
+of the merged pull request that produced it. A tag is an immutable Go module version, so a tree that never
+passed `ci-gate` is refused when it reaches `main` by a push that skipped CI.
+
+The check trusts what CI's token wrote. It does not defend against a principal who can write a
+commit status, run a workflow with `statuses: write` or administer the repository and forges the
+attestation: those principals can release by other means, and the gate is there to stop a release
+of code nobody ran, not a deliberate one.
+
+`toleo publish` tags only what the plan at the checked-out commit calls for, and the tag job checks
+out the commit the run was started for, so the commits checked here are the commits tagged.
 
 - **gt's `reusable-attest` called from the build stage.** It checks the tree of the commit that
   triggered the run and takes no other commit, so on a `workflow_dispatch` that finishes an earlier
