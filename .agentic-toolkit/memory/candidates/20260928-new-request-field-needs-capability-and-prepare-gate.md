@@ -1,10 +1,10 @@
 ---
 about: a new optional Request field is not "supported" until it has both a capability interface and a matching gate in Driver.prepare, or its zero-drop is silent — and if a provider already self-guards a sibling field directly inside its own StreamCommand (bypassing Driver), the new field needs that same direct guard too
 saw:
-  - provider.go
-  - driver.go
-  - errors.go
-  - codex/provider.go
+  - source/agentic-driver/provider.go
+  - source/agentic-driver/driver.go
+  - source/agentic-driver/errors.go
+  - source/agentic-driver/codex/provider.go
 ---
 
 Every optional `Request` field follows the same two-part pattern, not just "add an interface":
@@ -24,7 +24,7 @@ Confirmed by `DisallowedTools`: it was built exactly this way — the `Disallowe
 (driver.go:351-357).
 
 A THIRD thing showed up that this pattern alone doesn't cover, caught only by a panel code
-review, not by the plan: `codex/provider.go`'s `StreamCommand` already self-guards `MaxTurns`
+review, not by the plan: `source/agentic-driver/codex/provider.go`'s `StreamCommand` already self-guards `MaxTurns`
 directly (refusing it with `ErrInvalidRequest` before building argv), even though
 `Driver.prepare` also gates `MaxTurns` — because `StreamCommand` is callable directly on the
 provider, bypassing `Driver` entirely, and a caller that does that never goes through `prepare`

@@ -1,10 +1,10 @@
 ---
 about: The Claude Code release manifest signature is verified by a hand-written stdlib RSA/OpenPGP verifier, not an OpenPGP library, because any OpenPGP library drags golang.org/x/crypto into every consumer's module graph; trust rests on the embedded key's fingerprint, and the key's own expiry and revocation are deliberately not consulted
 saw:
-  - claudecode/openpgp.go
-  - claudecode/release.go
-  - claudecode/anthropic-release-key.asc
-  - claudecode/testdata/README.md
+  - source/agentic-driver/claudecode/openpgp.go
+  - source/agentic-driver/claudecode/release.go
+  - source/agentic-driver/claudecode/anthropic-release-key.asc
+  - source/agentic-driver/claudecode/testdata/README.md
 ---
 
 `releaseClient.Manifest` (release.go) checks the detached signature over `manifest.json` with
@@ -25,5 +25,5 @@ The verifier refuses SHA-1 and weaker hashes, non-binary signature types, a miss
 time, a signature dated before the key, an expired signature, an issuer fingerprint that is not
 the key, unknown critical subpackets, and signature files holding more than one packet. The
 armor CRC line is ignored. Tests start from a real Anthropic-signed manifest and signature
-captured in `claudecode/testdata` (provenance in that directory's README.md); the synthetic
-signer lives in `claudecode/openpgp_test.go`.
+captured in `source/agentic-driver/claudecode/testdata` (provenance in that directory's README.md); the synthetic
+signer lives in `source/agentic-driver/claudecode/openpgp_test.go`.

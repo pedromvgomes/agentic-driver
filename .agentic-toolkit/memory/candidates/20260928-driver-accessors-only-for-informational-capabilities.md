@@ -1,8 +1,8 @@
 ---
 about: Driver exposes a public accessor only for capabilities a caller needs to query before building a Request (informational); capabilities that just change what StreamCommand accepts are asserted internally in prepare() with no per-capability Driver method — except for a single general-purpose escape hatch, Provider(), added to reach all of them at once
 saw:
-  - driver.go
-  - provider.go
+  - source/agentic-driver/driver.go
+  - source/agentic-driver/provider.go
 ---
 
 Driver has three public capability-accessor methods that wrap a type assertion on a specific

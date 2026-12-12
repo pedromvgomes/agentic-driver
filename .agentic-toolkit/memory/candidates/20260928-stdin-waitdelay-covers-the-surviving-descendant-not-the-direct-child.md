@@ -1,8 +1,8 @@
 ---
 about: cmd.Stdin's copy goroutine is released by EPIPE when the direct child exits or is killed; WaitDelay only bounds a stdin write pending against a surviving descendant that inherited stdin and never reads it
 saw:
-  - driver.go
-  - driver_test.go
+  - source/agentic-driver/driver.go
+  - source/agentic-driver/driver_test.go
 ---
 
 Verified empirically while adding `Invocation.Stdin` and wiring it into `Driver.command`

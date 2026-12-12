@@ -1,13 +1,14 @@
 ---
-about: codex/parse.go
-saw: codex-cli 0.153.4, `codex exec --json` stream
+about: "`codex exec --json` (codex-cli 0.153.4) reports a failed turn as one prose error.message string with no typed error field, so a dialect has to recover a signal from inside it"
+saw:
+  - source/agentic-driver/codex/parse.go
 ---
 
 `codex exec --json`'s `turn.failed` event carries only a single prose `error.message`
 string — no structured error field. Codex-cli's typed error vocabulary
 (`CodexErrorInfo`: `usage_limit_exceeded`, `unauthorized`, ...) exists only on its
 app-server JSON-RPC surface, which this library does not use. Any dialect code that
-wants to classify a `turn.failed` failure (e.g. `blocked()` in `codex/parse.go`) has to
+wants to classify a `turn.failed` failure (e.g. `blocked()` in `source/agentic-driver/codex/parse.go`) has to
 recover a signal from inside that one string — there is no field to add a case for
 instead.
 
