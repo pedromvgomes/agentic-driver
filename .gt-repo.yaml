@@ -28,5 +28,4 @@ pipeline:
       - build
       - test
   cd:
-    stages:
-      - publish
+    enabled: false

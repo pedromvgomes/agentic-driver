@@ -329,33 +329,22 @@ Three layers, and only the third costs money:
 
 ## Releasing
 
-A release is an annotated tag on `main`, and the tag's own message is the
-release notes — `gt CD` reads it and publishes the GitHub release from it. The
-subject line is the version; everything after it is the body:
+The module is released by [toleo](https://github.com/pedromvgomes/toleo). `toleo release` opens a
+release pull request that proposes the next version from the conventional commits since the last
+release and writes the module's `CHANGELOG.md`; merging it to `main` tags
+`source/agentic-driver/vX.Y.Z` and creates the GitHub release. Commit subjects are the release notes,
+so a subject says what the change does for a consumer.
 
-```
-v0.4.0
-
-Vendor the Codex CLI at a pinned version checked against a committed digest.
-
-Breaking, for anyone implementing Provider:
-  - ...
-```
-
-The body is written ahead of the tag, in `docs/releases/<version>.md`, and lands
-through the same pull request as the changes it describes, so the notes are
-reviewed with them. Once that pull request is on `main`, the tag is cut from the
-file:
+The module path is `go.pedromvgomes.dev/agentic-driver`. The vanity host answers the go command with
+the repository and the `source/agentic-driver` subdirectory, which is why the tag carries that
+prefix and the import path does not:
 
 ```sh
-{ echo v0.9.0; echo; cat docs/releases/v0.9.0.md; } | git tag -a v0.9.0 -F - <merge commit>
-git push origin v0.9.0
+go get go.pedromvgomes.dev/agentic-driver@latest
 ```
 
-A lightweight tag, or an annotation with nothing after its subject line, fails
-the publish stage rather than producing a release with no notes. Delivery also
-refuses a tree that never passed `ci-gate`, so a tag on unvalidated code does
-not ship.
+Versions up to `v0.10.1` were published under `github.com/pedromvgomes/agentic-driver`, with
+their notes in `docs/releases/`.
 
 ## Status
 

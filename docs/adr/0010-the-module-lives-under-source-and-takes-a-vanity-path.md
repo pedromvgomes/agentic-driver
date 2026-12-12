@@ -1,0 +1,27 @@
+# The module lives under source/ and takes a vanity path
+
+The repository root holds no Go code. The module is in `source/agentic-driver` and its path is
+`go.pedromvgomes.dev/agentic-driver`, which the vanity host resolves to that directory with the
+four-field `go-import` tag (`<path> git <repo> source/agentic-driver`, Go 1.25 and later).
+
+A tag for a module in a subdirectory is `<directory>/vX.Y.Z`, so releases are tagged
+`source/agentic-driver/vX.Y.Z` and the Go command reads versions from that series. toleo creates the
+tag from a merged release pull request.
+
+## Considered options
+
+- **`github.com/pedromvgomes/agentic-driver/source/agentic-driver` as the module path.** Needs no
+  host, but puts a repository-layout word into every import.
+- **A mirror repository holding the module at its root.** Gives a clean path with no host, but
+  needs one extra repository per library and a sync step in every release.
+- **Keeping the module at the repository root.** Keeps the old path, but leaves source at the root,
+  which the repository layout rejects.
+
+## Consequences
+
+- A consumer needs Go 1.25 or later to resolve the path; earlier releases ignore the fourth
+  `go-import` field.
+- A release resolves only while the vanity host answers for the path. While it does not, a version
+  that is not already in a consumer's module cache or the public proxy cannot be fetched.
+- Versions up to v0.10.1 belong to the old `github.com/pedromvgomes/agentic-driver` path and are
+  not served under the new one.

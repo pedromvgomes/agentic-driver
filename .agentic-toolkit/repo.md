@@ -14,6 +14,8 @@ have a different everyday meaning that is deliberately avoided here.
 
 ## Commands
 
+Run from `source/agentic-driver`, the only directory with a `go.mod`.
+
 - **Build**: `go build ./...`
 - **Vet**: `go vet ./...` and `go vet -tags integration ./...`
 - **Unit tests**: `go test -race -count=1 ./...`
@@ -21,6 +23,7 @@ have a different everyday meaning that is deliberately avoided here.
 
 ## Project structure
 
+- `source/agentic-driver/` — all Go code; the module is `go.pedromvgomes.dev/agentic-driver`. The repository root holds no source. Paths below are relative to it.
 - Root package (`agentic-driver`) — the `Driver`, `Provider` interface, `Request`/`Result`/`Event`, environment and process handling. Identical for every provider.
 - `claudecode/` — the Claude Code CLI dialect. Complete: implements every optional capability interface it can (`Pinner`, `Installer`, `ModelResolver`, `SchemaConstrainer`, `BlockReporter`, ...).
 - `codex/` — the Codex CLI dialect. `codex.New` vendors a pinned binary on darwin/linux; `codex.NewOnPath` runs whichever is on PATH (Windows always uses this). Declares no `TurnLimiter`, `AgentDefiner`, `Installer`, or `Disallower` (codex's nearest analogue, `features.multi_agent`, is a single switch over five tools at once, not a per-tool control); `PermissionArgs` refuses `AllowedTools` outright.
@@ -37,7 +40,7 @@ have a different everyday meaning that is deliberately avoided here.
 ## Git workflow
 
 - Conventional commits (`feat:`, `fix:`, `docs:`, `test:`, ...), scoped to the package touched, e.g. `feat(codex): ...`.
-- A release is an annotated tag on `main`; the tag message's subject is the version and everything after it is the release notes. The notes are committed first as `docs/releases/<version>.md` in the pull request that makes the release, and the tag body is cut from that file (see README.md "Releasing").
+- Releases are made by toleo: `toleo release` opens a release pull request, and merging it tags `source/agentic-driver/vX.Y.Z` on `main` and creates the GitHub release. The release notes are the conventional-commit subjects, so a subject says what the change does for a consumer (see README.md "Releasing").
 
 ## Boundaries
 
