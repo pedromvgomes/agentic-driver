@@ -2,6 +2,12 @@
 # versions, releases and tags. Each module takes the defaults unless its entry
 # says otherwise. Written by "toleo init", which never rewrites it.
 version: 1
+pipeline:
+  stages:
+    build:
+      permissions:
+        statuses: read
+        pull-requests: read
 modules:
   - path: source/agentic-driver
     language: go

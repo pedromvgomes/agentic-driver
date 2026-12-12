@@ -333,8 +333,10 @@ The module is released by [toleo](https://github.com/pedromvgomes/toleo). `toleo
 release pull request that proposes the next version from the conventional commits since the last
 release and writes the module's `CHANGELOG.md`; merging it to `main` tags
 `source/agentic-driver/vX.Y.Z` and creates the GitHub release. Commit subjects are the release notes,
-so a subject says what the change does for a consumer. The gate on a release is branch protection on `main`: `ci-gate` is a required check, and a version is
-released only by merging toleo's release pull request.
+so a subject says what the change does for a consumer. A release is refused unless the tree of each release commit carries a passing `gt/validated-tree`
+attestation, which `ci-gate` writes. The check runs in `toleo-build.yml` before any tag exists, so a
+push to `main` that bypassed branch protection is not tagged, and a dispatch that finishes an earlier
+release is checked at that release's own commit.
 
 The module path is `go.pedromvgomes.dev/agentic-driver`. The vanity host answers the go command with
 the repository and the `source/agentic-driver` subdirectory, which is why the tag carries that

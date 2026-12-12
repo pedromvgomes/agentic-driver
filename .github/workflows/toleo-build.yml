@@ -77,6 +77,43 @@ jobs:
     outputs:
       assets: ${{ steps.nothing.outputs.assets }}
     steps:
+      # Refuses to tag a tree that never passed the gate. A release is an immutable Go module
+      # version, so a push to main that bypassed branch protection must not become one. Each entry
+      # of `pending` and `unfinished` is checked at its own release commit, which is not the commit
+      # the run was started for when a dispatch finishes an earlier release. The tree is attested
+      # when a gt/validated-tree status vouches for it on the commit or on the head of the pull
+      # request that produced it, as gt's reusable-attest reads it; ci-gate writes that status.
+      # The token holds the statuses and pull-requests grants of pipeline.stages.build in
+      # .toleo.yaml.
+      - name: Check every release commit passed ci-gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PENDING: ${{ inputs.pending }}
+          UNFINISHED: ${{ inputs.unfinished }}
+        run: |
+          set -euo pipefail
+          commits="$(jq -rn --argjson pending "$PENDING" --argjson unfinished "$UNFINISHED" \
+            '($pending + $unfinished)[].commit' | sort -u)"
+          for commit in $commits; do
+            tree="$(gh api "repos/${REPO}/git/commits/${commit}" --jq .tree.sha)"
+            heads="$commit $(gh api "repos/${REPO}/commits/${commit}/pulls" --jq '.[].head.sha')"
+            attested=false
+            for head in $heads; do
+              if gh api "repos/${REPO}/commits/${head}/statuses" --paginate \
+                  --jq '.[] | select(.context == "gt/validated-tree" and .state == "success") | .description' \
+                  | grep -qx "$tree"; then
+                attested=true
+                break
+              fi
+            done
+            if [[ "$attested" != "true" ]]; then
+              echo "::error::release commit ${commit} (tree ${tree}) has no passing gt/validated-tree attestation"
+              exit 1
+            fi
+            echo "release commit ${commit}: tree ${tree} passed ci-gate"
+          done
+
       - id: nothing
         name: Nothing to build
         env:
