@@ -144,6 +144,8 @@ jobs:
     uses: ./.github/workflows/toleo-build.yml
     permissions:
       contents: read
+      pull-requests: read
+      statuses: read
     with:
       module: source/agentic-driver
       pending: ${{ needs.plan.outputs.pending-source-agentic-driver }}

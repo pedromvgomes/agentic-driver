@@ -333,7 +333,8 @@ The module is released by [toleo](https://github.com/pedromvgomes/toleo). `toleo
 release pull request that proposes the next version from the conventional commits since the last
 release and writes the module's `CHANGELOG.md`; merging it to `main` tags
 `source/agentic-driver/vX.Y.Z` and creates the GitHub release. Commit subjects are the release notes,
-so a subject says what the change does for a consumer.
+so a subject says what the change does for a consumer. A release is refused for a tree that never
+passed `ci-gate`.
 
 The module path is `go.pedromvgomes.dev/agentic-driver`. The vanity host answers the go command with
 the repository and the `source/agentic-driver` subdirectory, which is why the tag carries that
