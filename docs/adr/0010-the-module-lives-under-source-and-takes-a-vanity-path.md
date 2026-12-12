@@ -25,3 +25,8 @@ tag from a merged release pull request.
   that is not already in a consumer's module cache or the public proxy cannot be fetched.
 - Versions up to v0.10.1 belong to the old `github.com/pedromvgomes/agentic-driver` path and are
   not served under the new one.
+- Whoever controls `go.pedromvgomes.dev`, its DNS and the host that serves the `go-import` tag
+  decides which repository the go command fetches for a version the module proxy and checksum
+  database have not recorded yet. The checksum database protects versions it already holds, not a
+  first fetch from a hijacked host. The domain is kept on auto-renew with a registrar lock, and the
+  host's account is the release path's trust boundary.
