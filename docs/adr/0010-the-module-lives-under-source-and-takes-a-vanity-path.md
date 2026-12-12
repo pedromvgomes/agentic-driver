@@ -17,6 +17,17 @@ tag from a merged release pull request.
 - **Keeping the module at the repository root.** Keeps the old path, but leaves source at the root,
   which the repository layout rejects.
 
+## The release gate is branch protection
+
+A release is made by merging toleo's release pull request into `main`, where `ci-gate` is a
+required check. The release pipeline adds no check of its own on the tree it tags.
+
+- **A per-run attestation of the release tree.** gt's `reusable-attest` checks the tree of the
+  commit that triggered the run and takes no other commit, so on a `workflow_dispatch` that finishes
+  an earlier release it attests the head of `main` while the tag stage tags the release commit. On
+  a push to `main` it also races the CI run that writes the attestation and fails before it lands.
+  A gate that checks each release entry's own commit would be code in this repository.
+
 ## Consequences
 
 - A consumer needs Go 1.25 or later to resolve the path; earlier releases ignore the fourth

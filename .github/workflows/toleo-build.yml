@@ -72,22 +72,7 @@ on:
         value: ${{ jobs.build.outputs.assets }}
 
 jobs:
-  # Refuses to release a tree that never passed the gate: a push to main that bypassed branch
-  # protection would otherwise be tagged as an immutable Go module version. reusable-attest checks
-  # that this exact tree carries a passing ci-gate status, which a squash-merged pull request
-  # inherits from its head. Its permissions are granted to this stage by pipeline.stages.build in
-  # .toleo.yaml, which a job calling a reusable workflow has to cover.
-  attest:
-    uses: pedromvgomes/gt/.github/workflows/reusable-attest.yml@v3
-    with:
-      require: true
-    permissions:
-      contents: read
-      statuses: read
-      pull-requests: read
-
   build:
-    needs: [attest]
     runs-on: ubuntu-latest
     outputs:
       assets: ${{ steps.nothing.outputs.assets }}
