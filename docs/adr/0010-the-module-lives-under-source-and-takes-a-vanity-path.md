@@ -21,16 +21,21 @@ tag from a merged release pull request.
 
 `toleo-build.yml` checks, before any tag exists, that the tree of every release commit in
 `pending` and `unfinished` carries a passing `gt/validated-tree` status, on the commit or on the head
-of the merged pull request that produced it. A tag is an immutable Go module version, so a tree that never
-passed `ci-gate` is refused when it reaches `main` by a push that skipped CI.
+of the merged pull request that produced it. A tag is an immutable Go module version, so a tree that
+never passed `ci-gate` is refused when it reaches `main` by a push that skipped CI.
 
-The check trusts what CI's token wrote. It does not defend against a principal who can write a
-commit status, run a workflow with `statuses: write` or administer the repository and forges the
-attestation: those principals can release by other means, and the gate is there to stop a release
-of code nobody ran, not a deliberate one.
+The commits checked are the commits tagged: toleo documents that `toleo publish` tags the plan at
+the checked-out commit and refuses a tag whose commit is not HEAD, and the tag job checks out the
+commit the run was started for.
 
-`toleo publish` tags only what the plan at the checked-out commit calls for, and the tag job checks
-out the commit the run was started for, so the commits checked here are the commits tagged.
+The check trusts a status written by a `GITHUB_TOKEN` of this repository, whose creator is
+`github-actions[bot]`. That includes any workflow holding `statuses: write`, among them the
+comment-triggered lydite clearance, and it does not tie the status to the run that wrote it. It does
+not defend against a principal who can write a status, run such a workflow or administer the
+repository: those principals can release by other means, and the gate is there to stop a release of
+code nobody ran, not a deliberate one. Reading the run behind a status is tracked in issue 49.
+
+Options considered for the gate:
 
 - **gt's `reusable-attest` called from the build stage.** It checks the tree of the commit that
   triggered the run and takes no other commit, so on a `workflow_dispatch` that finishes an earlier

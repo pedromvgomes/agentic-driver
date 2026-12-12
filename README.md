@@ -334,7 +334,7 @@ release pull request that proposes the next version from the conventional commit
 release and writes the module's `CHANGELOG.md`; merging it to `main` tags
 `source/agentic-driver/vX.Y.Z` and creates the GitHub release. Commit subjects are the release notes,
 so a subject says what the change does for a consumer. A release is refused unless the tree of each release commit carries a passing `gt/validated-tree`
-attestation that CI's own token wrote. The check runs in `toleo-build.yml` before any tag exists, so a
+attestation written by a workflow token of this repository; the ADR states what that trusts. The check runs in `toleo-build.yml` before any tag exists, so a
 push to `main` that bypassed branch protection is not tagged, and a dispatch that finishes an earlier
 release is checked at that release's own commit.
 
