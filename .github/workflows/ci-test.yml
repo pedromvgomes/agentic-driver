@@ -31,6 +31,7 @@ jobs:
         with:
           go-version-file: source/agentic-driver/go.mod
           cache: true
+          cache-dependency-path: source/agentic-driver/go.sum
 
       # The driver spawns processes and reads their output from other
       # goroutines, so the race detector is the point rather than a nicety.

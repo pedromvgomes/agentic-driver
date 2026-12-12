@@ -27,6 +27,7 @@ jobs:
         with:
           go-version-file: source/agentic-driver/go.mod
           cache: true
+          cache-dependency-path: source/agentic-driver/go.sum
 
       # The integration tag is compiled but never run here: a test that only
       # builds under a tag nobody sets rots silently, and finding out at the

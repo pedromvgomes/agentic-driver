@@ -39,6 +39,7 @@ jobs:
         with:
           go-version-file: source/agentic-driver/go.mod
           cache: true
+          cache-dependency-path: source/agentic-driver/go.sum
 
       - uses: ./.github/actions/toleo
 
