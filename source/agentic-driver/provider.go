@@ -236,7 +236,10 @@ type MCPServer struct {
 	// so a secret belongs in Env.
 	Args []string
 	// Env is added to the command's environment. The values are secrets: they
-	// stay out of the argument list and are redacted from an error.
+	// stay out of the argument list, and one of 8 bytes or more is redacted
+	// from an error where it appears whole. A shorter one is left in, because
+	// replacing it would blank out ordinary text, so a short secret such as a
+	// PIN can appear in an error.
 	//
 	// They are not secret from the run itself, nor from the other servers it
 	// starts, which may inherit the CLI's environment.

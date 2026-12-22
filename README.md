@@ -313,10 +313,12 @@ Every value is literal: `${NAME}` is never replaced with a variable's value. A
 header value containing `${` cannot be delivered as written and is refused with
 `ErrInvalidRequest`.
 
-`Env` and `Headers` values are secrets: they stay out of the argument list and
-are redacted from the stderr an error quotes. They are not secret from the
-session, which can read them, nor from the other servers it starts. `Args` and
-`URL` are visible in the process list.
+`Env` and `Headers` values are secrets: they stay out of the argument list, and
+one of 8 bytes or more is redacted from the stderr an error quotes where it
+appears whole. A shorter one is left in, because replacing it would blank out
+ordinary text, so a short secret such as a PIN can appear in an error. They are
+not secret from the session, which can read them, nor from the other servers it
+starts. `Args` and `URL` are visible in the process list.
 
 ## Credential modes
 

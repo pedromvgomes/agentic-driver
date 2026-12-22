@@ -551,6 +551,28 @@ func TestMCPSecretsAreRedactedFromStderr(t *testing.T) {
 	}
 }
 
+// A value under 8 bytes would match throughout ordinary text, so it is left in.
+func TestMCPSecretsAreRedactedFromEightBytes(t *testing.T) {
+	const short, long = "1234567", "abcdefgh"
+
+	fake := (&agentictest.Fake{
+		Stdout:   "not json",
+		Stderr:   "server failed with " + short + " and " + long,
+		ExitCode: 1,
+	}).Build(t)
+	d := driver(t, &configuringMCP{}, fake)
+
+	_, err := d.Run(t.Context(), agentic.Request{Prompt: "hi", MCPServers: map[string]agentic.MCPServer{
+		"files": {Command: "files-mcp", Env: map[string]string{"A": short, "B": long}},
+	}})
+	if err == nil {
+		t.Fatal("Run accepted unparseable output")
+	}
+	if want := "server failed with 1234567 and [REDACTED]"; !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %q, want it to contain %q", err, want)
+	}
+}
+
 // An empty roster is the absence of a request, not a request a provider has to
 // be able to honour — refusing it would make the field unusable to any caller
 // that builds one conditionally.
