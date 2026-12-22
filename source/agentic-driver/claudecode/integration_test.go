@@ -165,8 +165,8 @@ func TestResumeAgainstTheRealCLI(t *testing.T) {
 // cost sitting beside it is the wrong model's cost.
 func TestSettingTheModelTakesEffectAgainstTheRealCLI(t *testing.T) {
 	for alias, want := range map[string]string{
-		"haiku":  "claude-haiku-4-5",
-		"sonnet": "claude-sonnet-5",
+		"haiku":  "claude-haiku-5-5",
+		"sonnet": "claude-sonnet-5-6",
 	} {
 		t.Run(alias, func(t *testing.T) {
 			p, err := New(t.TempDir())
@@ -228,11 +228,11 @@ func TestARequestModelOverridesTheDriverAgainstTheRealCLI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if result.Model != "claude-haiku-4-5" {
+	if result.Model != "claude-haiku-5-5" {
 		t.Errorf("the turn was answered by %q, want the request's model to beat the driver's", result.Model)
 	}
 	// The driver's own setting is unchanged by a request that overrode it.
-	if got := d.Model(); got != "claude-sonnet-5" {
+	if got := d.Model(); got != "claude-sonnet-5-6" {
 		t.Errorf("Model() = %q after an overriding request, want the driver's own setting intact", got)
 	}
 }

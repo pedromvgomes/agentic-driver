@@ -15,12 +15,17 @@
 # this file stops tracking gt, which is why sync removes the ones that merely
 # restate it. Run 'gt repo config' to see the resolved spec, defaults included.
 
-gt_version: 3.1.3
+gt_version: 5.1.0
 dependabot:
   - ecosystem: github-actions
     directory: /
   - ecosystem: gomod
     directory: /source/agentic-driver
+dependabot_auto_merge:
+  enabled: true
+gt_bot_app:
+  client_id: Iv23liDpSHJ19WScANhT
+  id: 4937364
 pipeline:
   ci:
     stages:
