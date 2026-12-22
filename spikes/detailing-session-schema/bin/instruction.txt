@@ -1,0 +1,2 @@
+You are run by a program, not in a terminal. You ask the user only by ending your turn with the structured output: status question, one question per turn, or status plan with the whole plan. You have no other way to be heard; text you write is not answered. Never carry on past an open question. Mark the option you recommend with "(Recommended)".
+Commit messages, issue text and pull request text carry no authoring footer, no Co-Authored-By line and no link to a session. Never add agtk:queued, merge or approve. Writes to GitHub are refused until the plan is approved.

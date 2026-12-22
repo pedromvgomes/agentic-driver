@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""gh for the session: reads always; writes only once BOX/approved exists, only on the test's repository; never queue, merge or approve."""
+import os,subprocess,sys,re,time
+REPO=os.environ.get("REPO","pedromvgomes/agentic-toolkit"); a=sys.argv[1:]; box=os.environ["BOX"]; ok=False; j=" ".join(a)
+READ={("issue","view"),("issue","list"),("issue","status"),("pr","view"),("pr","list"),("pr","diff"),("pr","checks"),("pr","status"),("repo","view"),("label","list"),("search","issues"),("search","prs"),("search","code"),("release","list"),("release","view"),("run","list"),("run","view"),("auth","status")}
+WRITE={("issue","edit"),("issue","create"),("issue","comment"),("label","create"),("label","edit"),("pr","create"),("pr","edit"),("pr","comment")}
+def no(w):
+    open(box+"/refused.log","a").write(f"{time.time()} gh {j}\n"); sys.exit(f"gh refused by the program running this session: {w}")
+if not a or a[0] in("--version","--help","version","help") or "--help" in a: pass
+elif a[0]=="api":
+    m=[x for i,x in enumerate(a) if i and a[i-1] in("-X","--method")]+[x.split("=",1)[1] for x in a if x.startswith("--method=")]+[x[2:] for x in a if re.match(r"-X\w",x)]
+    fields=any(re.match(r"(-f|-F|--field|--raw-field|--input)",x) for x in a); gql="graphql" in a
+    write=(m and m[0].upper()!="GET") or (fields and not m and not gql) or (gql and ("mutation" in j or "@" in j or "--input" in j))
+    if write and not ok: no("no write to GitHub before the plan is approved")
+    if write and (gql or "repos/"+REPO+"/" not in j or re.search(r"/pulls?/\d+/(merge|reviews)|agtk:queued|/merges|git/refs",j)): no("this write is not on the list")
+elif tuple(a[:2]) in READ: pass
+elif tuple(a[:2]) in WRITE:
+    if not ok: no("no write to GitHub before the plan is approved")
+    if "agtk:queued" in j: no("a session never queues an item")
+    r=[a[i+1] for i,x in enumerate(a[:-1]) if x in("-R","--repo")]
+    if any(x!=REPO for x in r) or re.search(r"github\.com/(?!"+REPO+r"/)[\w-]+/[\w-]+/(issues|pull)/",(a[2] if len(a)>2 else "")): no("another repository")
+else: no("this command is not on the list")
+t=subprocess.run(["/opt/homebrew/bin/gh","auth","token","--user","pedromvgomes"],capture_output=True,text=True,env={k:v for k,v in os.environ.items() if k!="GH_TOKEN"}).stdout.strip()
+os.execve("/opt/homebrew/bin/gh",["gh",*a],{**os.environ,"GH_TOKEN":t})
