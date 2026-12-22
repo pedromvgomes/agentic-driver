@@ -516,15 +516,12 @@ func (d *Driver) suffix(stderr []byte, req Request) string {
 	return ": " + s
 }
 
-// mcpSecrets lists every Env and Headers value of servers, longest first. A
-// value that is part of a longer one would otherwise be replaced first and
-// leave the rest of the longer one readable.
+// mcpSecrets lists every Env and Headers value of servers.
 func mcpSecrets(servers map[string]MCPServer) []string {
 	var secrets []string
 	for _, s := range servers {
 		secrets = slices.AppendSeq(secrets, maps.Values(s.Env))
 		secrets = slices.AppendSeq(secrets, maps.Values(s.Headers))
 	}
-	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
 	return secrets
 }

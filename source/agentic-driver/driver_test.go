@@ -551,6 +551,28 @@ func TestMCPSecretsAreRedactedFromStderr(t *testing.T) {
 	}
 }
 
+// A server can log a value inside JSON or a URL.
+func TestEncodedMCPSecretsAreRedactedFromStderr(t *testing.T) {
+	const header = `p@ss"word/2024xyz`
+
+	fake := (&agentictest.Fake{
+		Stdout:   "not json",
+		Stderr:   `sent {"token":"p@ss\"word/2024xyz"} to ?q=p%40ss%22word%2F2024xyz and /p@ss%22word%2F2024xyz`,
+		ExitCode: 1,
+	}).Build(t)
+	d := driver(t, &configuringMCP{}, fake)
+
+	_, err := d.Run(t.Context(), agentic.Request{Prompt: "hi", MCPServers: map[string]agentic.MCPServer{
+		"web": {URL: "https://mcp.example", Headers: map[string]string{"X-Token": header}},
+	}})
+	if err == nil {
+		t.Fatal("Run accepted unparseable output")
+	}
+	if want := `sent {"token":"[REDACTED]"} to ?q=[REDACTED] and /[REDACTED]`; !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %q, want it to contain %q", err, want)
+	}
+}
+
 // A value under 8 bytes is removed as a whole word only, and never before a
 // longer secret that contains it has been removed whole.
 func TestShortMCPSecretsAreRedactedAsWholeWords(t *testing.T) {

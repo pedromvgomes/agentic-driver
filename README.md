@@ -314,11 +314,12 @@ header value containing `${` cannot be delivered as written and is refused with
 `ErrInvalidRequest`.
 
 `Env` and `Headers` values are secrets: they stay out of the argument list, and
-one of 8 bytes or more is redacted from the stderr an error quotes where it
-appears whole. A shorter one is redacted only where it stands as a whole word,
-so it can appear in an error when glued to other letters, digits or underscores,
-and a short value that is not secret, such as `true`, is blanked too. They are
-not secret from the session, which can read them, nor from the other servers it
+are redacted from the stderr an error quotes where they appear literally,
+JSON-escaped or URL-encoded. Other encodings, such as base64, are not covered. A
+form of 8 bytes or more is redacted wherever it appears. A shorter one is
+redacted only where it stands as a whole word, so it can appear in an error when
+glued to other letters, digits or underscores, and a short value that is not
+secret, such as `true`, is blanked too. They are not secret from the session, which can read them, nor from the other servers it
 starts. `Args` and `URL` are visible in the process list.
 
 ## Credential modes

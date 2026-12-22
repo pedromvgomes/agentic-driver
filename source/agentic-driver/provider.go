@@ -236,11 +236,13 @@ type MCPServer struct {
 	// so a secret belongs in Env.
 	Args []string
 	// Env is added to the command's environment. The values are secrets: they
-	// stay out of the argument list, and one of 8 bytes or more is redacted
-	// from an error where it appears whole. A shorter one is redacted only where
-	// it stands as a whole word, so it can appear in an error when glued to
-	// other letters, digits or underscores, and a short value that is not
-	// secret, such as "true", is blanked too.
+	// stay out of the argument list, and are redacted from an error where they
+	// appear literally, JSON-escaped or URL-encoded. Other encodings, such as
+	// base64, are not covered. A form of 8 bytes or more is redacted wherever it
+	// appears. A shorter one is redacted only where it stands as a whole word,
+	// so it can appear in an error when glued to other letters, digits or
+	// underscores, and a short value that is not secret, such as "true", is
+	// blanked too.
 	//
 	// They are not secret from the run itself, nor from the other servers it
 	// starts, which may inherit the CLI's environment.

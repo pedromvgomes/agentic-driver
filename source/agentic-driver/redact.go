@@ -1,7 +1,12 @@
 package agentic
 
 import (
+	"bytes"
+	"cmp"
+	"encoding/json"
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -35,10 +40,21 @@ var keyedTokenPattern = regexp.MustCompile(`sk-[A-Za-z0-9_\-]{8,}`)
 //
 // known is credential material the driver injected itself. It is redacted by
 // exact match, which is the only thing that works for a token format no pattern
-// here anticipates. A value shorter than minRedactableSecret is matched only as
-// a whole word.
+// here anticipates, in each of the forms encodedForms lists. A form shorter than
+// minRedactableSecret is matched only as a whole word.
 func redact(s string, known ...string) string {
+	var forms []string
 	for _, secret := range known {
+		forms = append(forms, encodedForms(secret)...)
+	}
+	// Longest first: a value that is part of a longer one would otherwise be
+	// replaced first and leave the rest of the longer one readable.
+	slices.SortFunc(forms, func(a, b string) int {
+		return cmp.Or(len(b)-len(a), strings.Compare(a, b))
+	})
+	forms = slices.Compact(forms)
+
+	for _, secret := range forms {
 		if len(secret) < minRedactableSecret {
 			continue
 		}
@@ -50,12 +66,29 @@ func redact(s string, known ...string) string {
 	s = authHeaderPattern.ReplaceAllString(s, "${1}"+redactPlaceholder)
 	// Short values go last: replacing one first could split a longer secret,
 	// which then no longer matches.
-	for _, secret := range known {
+	for _, secret := range forms {
 		if secret != "" && len(secret) < minRedactableSecret {
 			s = redactWord(s, secret)
 		}
 	}
 	return s
+}
+
+// encodedForms lists secret as written, as the body of a JSON string with and
+// without HTML escaping, and query- and path-escaped. Forms may repeat. Other
+// encodings, such as base64, are not listed.
+func encodedForms(secret string) []string {
+	forms := []string{secret, url.QueryEscape(secret), url.PathEscape(secret)}
+	for _, escapeHTML := range []bool{true, false} {
+		var b bytes.Buffer
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(escapeHTML)
+		// Encoding a string cannot fail.
+		_ = enc.Encode(secret)
+		quoted := strings.TrimSuffix(b.String(), "\n")
+		forms = append(forms, quoted[1:len(quoted)-1])
+	}
+	return forms
 }
 
 // redactWord replaces secret where it stands as a whole word: neither
