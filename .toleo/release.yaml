@@ -4,5 +4,5 @@ releases:
     module: go.pedromvgomes.dev/agentic-driver
     version: v0.11.0
     level: 0
-    tree: a5a1f40d65f86d3e167ad3fa131885240e618762
+    tree: 5461ef7d65309e8e4199375204f475e6d96a5d47
     reason: changed
