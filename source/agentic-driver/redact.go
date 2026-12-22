@@ -35,11 +35,10 @@ var keyedTokenPattern = regexp.MustCompile(`sk-[A-Za-z0-9_\-]{8,}`)
 //
 // known is credential material the driver injected itself. It is redacted by
 // exact match, which is the only thing that works for a token format no pattern
-// here anticipates.
+// here anticipates. A value shorter than minRedactableSecret is matched only as
+// a whole word.
 func redact(s string, known ...string) string {
 	for _, secret := range known {
-		// A short value would match throughout ordinary text and blank out the
-		// explanation along with the secret.
 		if len(secret) < minRedactableSecret {
 			continue
 		}
@@ -48,11 +47,50 @@ func redact(s string, known ...string) string {
 	s = keyedTokenPattern.ReplaceAllString(s, redactPlaceholder)
 	// ${1} keeps the header name and scheme, so the line still shows that an
 	// Authorization header was present and of what kind.
-	return authHeaderPattern.ReplaceAllString(s, "${1}"+redactPlaceholder)
+	s = authHeaderPattern.ReplaceAllString(s, "${1}"+redactPlaceholder)
+	// Short values go last: replacing one first could split a longer secret,
+	// which then no longer matches.
+	for _, secret := range known {
+		if secret != "" && len(secret) < minRedactableSecret {
+			s = redactWord(s, secret)
+		}
+	}
+	return s
 }
 
-// minRedactableSecret is how long a known secret must be before it is worth
-// substring-matching for.
+// redactWord replaces secret where it stands as a whole word: neither
+// neighbouring byte is an ASCII letter, digit or underscore.
+func redactWord(s, secret string) string {
+	var b strings.Builder
+	done := 0
+	for from := 0; ; {
+		i := strings.Index(s[from:], secret)
+		if i < 0 {
+			break
+		}
+		start := from + i
+		end := start + len(secret)
+		if (start > 0 && isWordByte(s[start-1])) || (end < len(s) && isWordByte(s[end])) {
+			from = start + 1
+			continue
+		}
+		b.WriteString(s[done:start])
+		b.WriteString(redactPlaceholder)
+		done, from = end, end
+	}
+	b.WriteString(s[done:])
+	return b.String()
+}
+
+func isWordByte(c byte) bool {
+	return c == '_' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
+}
+
+// minRedactableSecret is how long a known secret must be before it is replaced
+// wherever it occurs. A shorter one would match inside ordinary text, so it is
+// replaced only as a whole word. A short value that is not secret, such as "1"
+// or "true", is therefore blanked where it appears as a word, and a short secret
+// glued to other word characters is left in.
 const minRedactableSecret = 8
 
 // maxDetail bounds what a CLI can push into an error message. A stack trace or

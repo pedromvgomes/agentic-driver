@@ -506,8 +506,9 @@ func (d *Driver) command(ctx context.Context, inv Invocation, env []string, work
 // suffix renders captured stderr for an error message, redacted and bounded.
 func (d *Driver) suffix(stderr []byte, req Request) string {
 	// The driver's own token and the request's MCP secrets are passed as known
-	// material: one of at least minRedactableSecret bytes is removed by exact
-	// match, even in a format no pattern in redact.go anticipates.
+	// material, removed by exact match even in a format no pattern in redact.go
+	// anticipates. One shorter than minRedactableSecret bytes is removed only
+	// where it stands as a whole word.
 	s := detail(stderr, append(mcpSecrets(req.MCPServers), d.creds.token)...)
 	if s == "" {
 		return ""

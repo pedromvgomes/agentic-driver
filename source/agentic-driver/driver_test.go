@@ -551,24 +551,24 @@ func TestMCPSecretsAreRedactedFromStderr(t *testing.T) {
 	}
 }
 
-// A value under 8 bytes would match throughout ordinary text, so it is left in.
-func TestMCPSecretsAreRedactedFromEightBytes(t *testing.T) {
-	const short, long = "1234567", "abcdefgh"
-
+// A value under 8 bytes is removed as a whole word only, and never before a
+// longer secret that contains it has been removed whole.
+func TestShortMCPSecretsAreRedactedAsWholeWords(t *testing.T) {
 	fake := (&agentictest.Fake{
 		Stdout:   "not json",
-		Stderr:   "server failed with " + short + " and " + long,
+		Stderr:   "auth failed for pin 483920; id x483920 483920_a; key abc-483920-xyz; 483920",
 		ExitCode: 1,
 	}).Build(t)
 	d := driver(t, &configuringMCP{}, fake)
 
 	_, err := d.Run(t.Context(), agentic.Request{Prompt: "hi", MCPServers: map[string]agentic.MCPServer{
-		"files": {Command: "files-mcp", Env: map[string]string{"A": short, "B": long}},
+		"files": {Command: "files-mcp", Env: map[string]string{"PIN": "483920", "KEY": "abc-483920-xyz", "EMPTY": ""}},
 	}})
 	if err == nil {
 		t.Fatal("Run accepted unparseable output")
 	}
-	if want := "server failed with 1234567 and [REDACTED]"; !strings.Contains(err.Error(), want) {
+	want := "auth failed for pin [REDACTED]; id x483920 483920_a; key [REDACTED]; [REDACTED]"
+	if !strings.Contains(err.Error(), want) {
 		t.Errorf("error = %q, want it to contain %q", err, want)
 	}
 }
