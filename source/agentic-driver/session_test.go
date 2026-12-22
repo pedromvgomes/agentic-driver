@@ -167,6 +167,14 @@ func TestAMissingWorkingCopyIsAMismatch(t *testing.T) {
 	}
 }
 
+func TestAnUnusableWorkDirPathIsNotAMismatch(t *testing.T) {
+	p := &savingStub{}
+	_, err := newSessionDriver(t, p).SaveSession(t.Context(), "abc", "a\x00b", io.Discard)
+	if err == nil || errors.Is(err, agentic.ErrWorkDirMismatch) || p.calls != 0 {
+		t.Errorf("SaveSession = %v after %d calls, want an error that is no mismatch and no call", err, p.calls)
+	}
+}
+
 func TestASessionIDThatIsNotAPlainNameIsRefused(t *testing.T) {
 	p := &savingStub{}
 	d := newSessionDriver(t, p)

@@ -4,6 +4,7 @@ package agentictest
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/rand"
@@ -154,6 +155,13 @@ const standInRecordName = "record.json"
 // standInRecordLimit bounds what reading a record holds in memory.
 const standInRecordLimit = 64 << 10
 
+// standInSessionLimit is the largest session file a copy holds. Saving and
+// restoring both refuse a larger one.
+const standInSessionLimit = 64 << 20
+
+// standInPaddingLimit bounds what may follow the end of the tar in a copy.
+const standInPaddingLimit = 64 << 10
+
 // standInSessionID matches an id that names no path.
 var standInSessionID = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
@@ -175,7 +183,7 @@ func (s *StandIn) SaveSession(_ context.Context, at agentic.SessionLocation, w i
 		return none, fmt.Errorf("%w: the session id is not a plain name", agentic.ErrSessionCopy)
 	}
 	name := at.SessionID + ".jsonl"
-	session, err := os.Open(filepath.Join(s.store, name))
+	session, err := os.OpenInRoot(s.store, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return none, fmt.Errorf("%w: %s", agentic.ErrSessionNotFound, at.SessionID)
 	}
@@ -186,6 +194,9 @@ func (s *StandIn) SaveSession(_ context.Context, at agentic.SessionLocation, w i
 	info, err := session.Stat()
 	if err != nil {
 		return none, err
+	}
+	if info.Size() > standInSessionLimit {
+		return none, fmt.Errorf("%w: the session is larger than %d bytes", agentic.ErrSessionCopy, standInSessionLimit)
 	}
 
 	record := standInRecord{Provider: s.Descriptor().ID, SessionID: at.SessionID, WorkDir: at.WorkDir, Version: standInVersion}
@@ -198,22 +209,26 @@ func (s *StandIn) SaveSession(_ context.Context, at agentic.SessionLocation, w i
 	// without a gzip trailer.
 	zw := gzip.NewWriter(w)
 	tw := tar.NewWriter(zw)
-	if err := tw.WriteHeader(&tar.Header{Name: standInRecordName, Mode: 0o600, Size: int64(len(encoded))}); err != nil {
-		return none, err
+	for _, entry := range []struct {
+		name string
+		size int64
+		body io.Reader
+	}{
+		{standInRecordName, int64(len(encoded)), bytes.NewReader(encoded)},
+		{name, info.Size(), session},
+	} {
+		if err := tw.WriteHeader(&tar.Header{Name: entry.name, Mode: 0o600, Size: entry.size}); err != nil {
+			return none, err
+		}
+		if _, err := io.Copy(tw, entry.body); err != nil {
+			return none, err
+		}
 	}
-	if _, err := tw.Write(encoded); err != nil {
-		return none, err
+	err = tw.Close()
+	if err == nil {
+		err = zw.Close()
 	}
-	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: info.Size()}); err != nil {
-		return none, err
-	}
-	if _, err := io.Copy(tw, session); err != nil {
-		return none, err
-	}
-	if err := tw.Close(); err != nil {
-		return none, err
-	}
-	if err := zw.Close(); err != nil {
+	if err != nil {
 		return none, err
 	}
 	return record.saved(), nil
@@ -263,21 +278,21 @@ func (s *StandIn) readCopy(r io.Reader, session io.Writer) (standInRecord, error
 		return record, err
 	}
 	tr := tar.NewReader(zr)
-	next := func(name string) error {
+	next := func(name string) (*tar.Header, error) {
 		header, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return fmt.Errorf("no entry %q: %w", name, io.ErrUnexpectedEOF)
+			return nil, fmt.Errorf("no entry %q: %w", name, io.ErrUnexpectedEOF)
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if header.Name != name || header.Typeflag != tar.TypeReg {
-			return fmt.Errorf("unexpected entry %q", header.Name)
+			return nil, fmt.Errorf("unexpected entry %q", header.Name)
 		}
-		return nil
+		return header, nil
 	}
 
-	if err := next(standInRecordName); err != nil {
+	if _, err := next(standInRecordName); err != nil {
 		return record, err
 	}
 	encoded, err := io.ReadAll(io.LimitReader(tr, standInRecordLimit))
@@ -294,10 +309,14 @@ func (s *StandIn) readCopy(r io.Reader, session io.Writer) (standInRecord, error
 		return record, errors.New("the session id is not a plain name")
 	}
 
-	if err := next(record.SessionID + ".jsonl"); err != nil {
+	header, err := next(record.SessionID + ".jsonl")
+	if err != nil {
 		return record, err
 	}
-	if _, err := io.Copy(session, tr); err != nil {
+	if header.Size > standInSessionLimit {
+		return record, fmt.Errorf("the session is larger than %d bytes", standInSessionLimit)
+	}
+	if _, err := io.CopyN(session, tr, header.Size); err != nil {
 		return record, err
 	}
 	switch header, err := tr.Next(); {
@@ -307,8 +326,13 @@ func (s *StandIn) readCopy(r io.Reader, session io.Writer) (standInRecord, error
 		return record, err
 	}
 	// The gzip checksum is at the end of the stream, past the end of the tar.
-	_, err = io.Copy(io.Discard, zr)
-	return record, err
+	switch _, err := io.CopyN(io.Discard, zr, standInPaddingLimit); {
+	case err == nil:
+		return record, errors.New("too much data after the last entry")
+	case !errors.Is(err, io.EOF):
+		return record, err
+	}
+	return record, nil
 }
 
 // DenyEnv names nothing: no variable redirects the stand-in.

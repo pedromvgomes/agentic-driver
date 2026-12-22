@@ -9,9 +9,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -113,8 +116,12 @@ func savedCopy(t *testing.T, workDir string) (string, []byte) {
 		t.Fatalf("Run: %v", err)
 	}
 	var saved bytes.Buffer
-	if _, err := d.SaveSession(context.Background(), run.SessionID, workDir, &saved); err != nil {
+	got, err := d.SaveSession(context.Background(), run.SessionID, workDir, &saved)
+	if err != nil {
 		t.Fatalf("SaveSession: %v", err)
+	}
+	if got.SessionID != run.SessionID || got.CLIVersion != standInVersion {
+		t.Errorf("SaveSession = %+v, want session %s at version %s", got, run.SessionID, standInVersion)
 	}
 	return run.SessionID, saved.Bytes()
 }
@@ -192,6 +199,38 @@ func tarCopy(t *testing.T, record standInRecord, names ...string) []byte {
 	return out.Bytes()
 }
 
+// tarEntry is one file of a tar, without the end of the archive.
+func tarEntry(t *testing.T, name string, body []byte) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	tw := tar.NewWriter(&out)
+	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: int64(len(body))}); err != nil {
+		t.Fatalf("write the header: %v", err)
+	}
+	if _, err := tw.Write(body); err != nil {
+		t.Fatalf("write the entry: %v", err)
+	}
+	if err := tw.Flush(); err != nil {
+		t.Fatalf("pad the entry: %v", err)
+	}
+	return out.Bytes()
+}
+
+func gzipped(t *testing.T, parts ...[]byte) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	zw := gzip.NewWriter(&out)
+	for _, part := range parts {
+		if _, err := zw.Write(part); err != nil {
+			t.Fatalf("compress: %v", err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("compress: %v", err)
+	}
+	return out.Bytes()
+}
+
 func TestStandInRefusesAnUnusableCopy(t *testing.T) {
 	workDir := t.TempDir()
 	_, saved := savedCopy(t, workDir)
@@ -200,18 +239,35 @@ func TestStandInRefusesAnUnusableCopy(t *testing.T) {
 	theirs.Provider = "claudecode"
 	escaping.SessionID = "../kept"
 
+	record, err := json.Marshal(ours)
+	if err != nil {
+		t.Fatalf("encode the record: %v", err)
+	}
+	recordEntry := tarEntry(t, standInRecordName, record)
+	sessionEntry := tarEntry(t, "kept.jsonl", []byte("a session\n"))
+	garbage := bytes.Repeat([]byte("x"), 512)
+	end := make([]byte, 1024)
+
 	for name, stream := range map[string][]byte{
-		"empty":              nil,
-		"not gzip":           []byte("not a copy"),
-		"half a stream":      saved[:len(saved)/2],
-		"a clipped trailer":  saved[:len(saved)-1],
-		"another provider":   tarCopy(t, theirs, "kept.jsonl"),
-		"no session file":    tarCopy(t, ours),
-		"an unexpected file": tarCopy(t, ours, "other.jsonl"),
-		"an extra entry":     tarCopy(t, ours, "kept.jsonl", "extra"),
-		"a duplicate entry":  tarCopy(t, ours, "kept.jsonl", "kept.jsonl"),
-		"a leaving path":     tarCopy(t, ours, "../kept.jsonl"),
-		"a leaving id":       tarCopy(t, escaping, "../kept.jsonl"),
+		"not a tar":            gzipped(t, garbage),
+		"no record":            gzipped(t, end),
+		"a clipped record":     gzipped(t, recordEntry[:520]),
+		"a record not JSON":    gzipped(t, tarEntry(t, standInRecordName, []byte("{")), sessionEntry, end),
+		"a clipped session":    gzipped(t, recordEntry, sessionEntry[:515]),
+		"garbage after":        gzipped(t, recordEntry, sessionEntry, garbage),
+		"endless padding":      gzipped(t, recordEntry, sessionEntry, end, make([]byte, standInPaddingLimit)),
+		"an oversized session": gzipped(t, recordEntry, tarEntry(t, "kept.jsonl", make([]byte, standInSessionLimit+1)), end),
+		"empty":                nil,
+		"not gzip":             []byte("not a copy"),
+		"half a stream":        saved[:len(saved)/2],
+		"a clipped trailer":    saved[:len(saved)-1],
+		"another provider":     tarCopy(t, theirs, "kept.jsonl"),
+		"no session file":      tarCopy(t, ours),
+		"an unexpected file":   tarCopy(t, ours, "other.jsonl"),
+		"an extra entry":       tarCopy(t, ours, "kept.jsonl", "extra"),
+		"a duplicate entry":    tarCopy(t, ours, "kept.jsonl", "kept.jsonl"),
+		"a leaving path":       tarCopy(t, ours, "../kept.jsonl"),
+		"a leaving id":         tarCopy(t, escaping, "../kept.jsonl"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			parent := t.TempDir()
@@ -250,6 +306,212 @@ func TestStandInRestoresOnlyAtTheSavedWorkingDirectory(t *testing.T) {
 			}
 			if held, err := os.ReadDir(store); err != nil || len(held) != 0 {
 				t.Errorf("store holds %v (%v), want nothing", held, err)
+			}
+		})
+	}
+}
+
+func TestStandInRestoresTheLargestSessionItSaves(t *testing.T) {
+	ctx, workDir := context.Background(), t.TempDir()
+	from, to := t.TempDir(), t.TempDir()
+	session := filepath.Join(from, "big.jsonl")
+	if err := os.WriteFile(session, nil, 0o600); err != nil {
+		t.Fatalf("write the session: %v", err)
+	}
+	if err := os.Truncate(session, standInSessionLimit); err != nil {
+		t.Fatalf("grow the session: %v", err)
+	}
+	d := standInDriver(t, NewStandIn(t, from))
+
+	var saved bytes.Buffer
+	if _, err := d.SaveSession(ctx, "big", workDir, &saved); err != nil {
+		t.Fatalf("SaveSession at the limit: %v", err)
+	}
+	if _, err := standInDriver(t, NewStandIn(t, to)).RestoreSession(ctx, workDir, &saved); err != nil {
+		t.Fatalf("RestoreSession at the limit: %v", err)
+	}
+	if info, err := os.Stat(filepath.Join(to, "big.jsonl")); err != nil || info.Size() != standInSessionLimit {
+		t.Errorf("restored session = %v (%v), want %d bytes", info, err, standInSessionLimit)
+	}
+
+	if err := os.Truncate(session, standInSessionLimit+1); err != nil {
+		t.Fatalf("grow the session: %v", err)
+	}
+	saved.Reset()
+	if _, err := d.SaveSession(ctx, "big", workDir, &saved); !errors.Is(err, agentic.ErrSessionCopy) || saved.Len() != 0 {
+		t.Errorf("SaveSession past the limit = %v with %d bytes, want ErrSessionCopy and none", err, saved.Len())
+	}
+}
+
+// fullWriter takes room bytes and then fails.
+type fullWriter struct{ room int }
+
+var errFull = errors.New("no room left")
+
+func (w *fullWriter) Write(p []byte) (int, error) {
+	if len(p) > w.room {
+		return 0, errFull
+	}
+	w.room -= len(p)
+	return len(p), nil
+}
+
+func TestStandInReportsAFailedSave(t *testing.T) {
+	store := t.TempDir()
+	if err := os.WriteFile(filepath.Join(store, "kept.jsonl"), []byte("a session\n"), 0o600); err != nil {
+		t.Fatalf("write the session: %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(store, "directory.jsonl"), 0o700); err != nil {
+		t.Fatalf("create the directory: %v", err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(outside, []byte("secret"), 0o600); err != nil {
+		t.Fatalf("write the outside file: %v", err)
+	}
+	if err := os.Symlink(outside, filepath.Join(store, "leaving.jsonl")); err != nil {
+		t.Fatalf("link the outside file: %v", err)
+	}
+	s := NewStandIn(t, store)
+
+	for name, tc := range map[string]struct {
+		id   string
+		w    io.Writer
+		want error
+	}{
+		"no room at all":          {"kept", &fullWriter{}, errFull},
+		"no room for the end":     {"kept", &fullWriter{room: 10}, errFull}, // The gzip header is 10 bytes.
+		"a path as the id":        {"../kept", io.Discard, agentic.ErrSessionCopy},
+		"an unreadable session":   {"directory", io.Discard, nil},
+		"a link out of the store": {"leaving", io.Discard, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := s.SaveSession(context.Background(), agentic.SessionLocation{SessionID: tc.id}, tc.w)
+			if err == nil || tc.want != nil && !errors.Is(err, tc.want) {
+				t.Errorf("SaveSession error = %v, want %v", err, tc.want)
+			}
+			if got != (agentic.SavedSession{}) {
+				t.Errorf("SaveSession = %+v, want nothing", got)
+			}
+		})
+	}
+}
+
+func TestStandInBlamesTheCopyWhenItCannotBeRead(t *testing.T) {
+	saved, err := os.Create(filepath.Join(t.TempDir(), "saved"))
+	if err != nil {
+		t.Fatalf("create the copy: %v", err)
+	}
+	if err := saved.Close(); err != nil {
+		t.Fatalf("close the copy: %v", err)
+	}
+	d := standInDriver(t, NewStandIn(t, t.TempDir()))
+
+	if _, err := d.RestoreSession(context.Background(), t.TempDir(), saved); !errors.Is(err, agentic.ErrSessionCopy) {
+		t.Errorf("RestoreSession = %v, want ErrSessionCopy", err)
+	}
+}
+
+func TestStandInDoesNotBlameTheCopyForTheStore(t *testing.T) {
+	workDir := t.TempDir()
+	id, saved := savedCopy(t, workDir)
+
+	for name, spoil := range map[string]func(store string) error{
+		"no store":                   os.Remove,
+		"a directory as the session": func(store string) error { return os.Mkdir(filepath.Join(store, id+".jsonl"), 0o700) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := filepath.Join(t.TempDir(), "store")
+			d := standInDriver(t, NewStandIn(t, store))
+			if err := spoil(store); err != nil {
+				t.Fatalf("spoil the store: %v", err)
+			}
+
+			_, err := d.RestoreSession(context.Background(), workDir, bytes.NewReader(saved))
+			if err == nil || errors.Is(err, agentic.ErrSessionCopy) {
+				t.Errorf("RestoreSession = %v, want an error that is not ErrSessionCopy", err)
+			}
+		})
+	}
+}
+
+func TestStandInRefusesAReplyThatIsNotJSON(t *testing.T) {
+	d := standInDriver(t, NewStandIn(t, t.TempDir(), Reply{Structured: json.RawMessage("{")}))
+
+	if _, err := d.Run(context.Background(), agentic.Request{Prompt: "one"}); !errors.Is(err, agentic.ErrProviderUnavailable) {
+		t.Errorf("Run = %v, want ErrProviderUnavailable", err)
+	}
+}
+
+func TestStandInDecoderRefusesALineThatIsNotJSON(t *testing.T) {
+	decoder := NewStandIn(t, t.TempDir()).NewDecoder(agentic.Request{})
+	if _, err := decoder.Decode([]byte("not JSON")); err == nil {
+		t.Error("Decode accepted a line that is not JSON")
+	}
+	if got, ok := decoder.Result(); ok {
+		t.Errorf("Result = %+v, want none", got)
+	}
+}
+
+func TestStandInRequestFieldsAddNoArguments(t *testing.T) {
+	s := NewStandIn(t, t.TempDir())
+	args := append(s.ResumeArgs("id"), s.SystemPromptArgs("system")...)
+	var errs []error
+	add := func(more []string, err error) {
+		args, errs = append(args, more...), append(errs, err)
+	}
+	add(s.AgentArgs(map[string]agentic.Agent{"a": {}}))
+	add(s.PermissionArgs("plan", []string{"Read"}))
+	add(s.DisallowArgs([]string{"Bash"}))
+	add(s.TurnLimitArgs(1))
+	add(s.SchemaArgs(json.RawMessage(`{}`)))
+	mcp, env, err := s.MCPArgs(map[string]agentic.MCPServer{"m": {Command: "true"}})
+	add(mcp, err)
+
+	if err := errors.Join(errs...); err != nil || len(args) != 0 || len(env) != 0 {
+		t.Errorf("args = %q, env = %v, err = %v, want none", args, env, err)
+	}
+}
+
+// recordingTB records what a helper reports instead of failing the test.
+type recordingTB struct {
+	testing.TB
+	dir     string
+	helpers int
+	fatal   string
+}
+
+func (r *recordingTB) Helper()         { r.helpers++ }
+func (r *recordingTB) TempDir() string { return r.dir }
+
+func (r *recordingTB) Fatalf(format string, args ...any) {
+	r.fatal = fmt.Sprintf(format, args...)
+	runtime.Goexit()
+}
+
+func TestNewStandInFailsTheCallersTest(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatalf("write the file: %v", err)
+	}
+
+	for name, tc := range map[string]struct{ store, dir, want string }{
+		"no store": {filepath.Join(file, "store"), t.TempDir(), "create the session store"},
+		"no agent": {t.TempDir(), file, "write the stand-in agent"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tb := &recordingTB{TB: t, dir: tc.dir}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				NewStandIn(tb, tc.store)
+			}()
+			<-done
+
+			if !strings.Contains(tb.fatal, tc.want) {
+				t.Errorf("Fatalf reported %q, want %q", tb.fatal, tc.want)
+			}
+			if tb.helpers == 0 {
+				t.Error("the failure is reported inside NewStandIn, not at its caller")
 			}
 		})
 	}
