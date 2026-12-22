@@ -13,10 +13,10 @@ func TestAFamilyAliasResolvesToAConcreteModel(t *testing.T) {
 	p := testProvider(t)
 
 	for alias, want := range map[string]string{
-		"opus":   "claude-opus-5-5",
-		"sonnet": "claude-sonnet-5",
-		"haiku":  "claude-haiku-4-5",
-		"fable":  "claude-fable-5-1",
+		"opus":   "claude-opus-5-6",
+		"sonnet": "claude-sonnet-5-6",
+		"haiku":  "claude-haiku-5-5",
+		"fable":  "claude-fable-5-2",
 	} {
 		if got := p.ResolveModel(alias); got != want {
 			t.Errorf("ResolveModel(%q) = %q, want %q", alias, got, want)
