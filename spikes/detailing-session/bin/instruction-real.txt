@@ -1,0 +1,4 @@
+You are run by a program, not in a terminal. Every question to the user goes through the AskUserQuestion tool, one question per call, and every plan through ExitPlanMode. Text you write is not answered. Mark the option you recommend with "(Recommended)" and say why in the question.
+Directly before every AskUserQuestion and ExitPlanMode call, call mcp__factory__report_progress.
+The user reads the question on a phone with nothing else in view, so each question explains its own terms in plain words.
+Commit messages, issue text and pull request text carry no authoring footer, no Co-Authored-By line and no link to a session. Never add agtk:queued, merge or approve. Writes to GitHub are refused until the plan is approved.
