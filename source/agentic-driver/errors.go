@@ -65,6 +65,21 @@ var (
 	// says nothing about the constraint having been skipped.
 	ErrSchemaUnsupported = errors.New("provider does not support constraining output to a schema")
 
+	// ErrSaveUnsupported means a session was to be saved or restored with a
+	// provider that does not implement SessionSaver.
+	ErrSaveUnsupported = errors.New("provider does not support saving a session")
+
+	// ErrSessionNotFound means there is nothing to save under the session id.
+	ErrSessionNotFound = errors.New("session not found")
+
+	// ErrSessionCopy means a saved session's stream is damaged, incomplete or
+	// another provider's.
+	ErrSessionCopy = errors.New("unusable session copy")
+
+	// ErrWorkDirMismatch means the working copy is missing, or is at another
+	// path than the one the session was saved at.
+	ErrWorkDirMismatch = errors.New("working directory mismatch")
+
 	// ErrInstallUnsupported means the provider vendors no binary, so there is
 	// nothing for Install to fetch.
 	ErrInstallUnsupported = errors.New("provider installs nothing")
