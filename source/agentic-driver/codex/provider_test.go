@@ -100,6 +100,9 @@ func TestAbsentCapabilitiesAreAbsentFromTheType(t *testing.T) {
 	if _, ok := p.(agentic.SystemPrompter); ok {
 		t.Error("codex implements SystemPrompter, but it has no flag that appends to the system prompt")
 	}
+	if _, ok := p.(agentic.MCPConfigurer); ok {
+		t.Error("codex implements MCPConfigurer, but its provider renders no server definitions")
+	}
 }
 
 // The honest outcome: codex constrains a run by sandbox, not by tool. Its
@@ -149,6 +152,20 @@ func TestASystemPromptNeverProducesAnInvocation(t *testing.T) {
 
 	if err == nil {
 		t.Fatalf("a system prompt produced the invocation %q instead of a refusal", inv.Args)
+	}
+	if !errors.Is(err, agentic.ErrInvalidRequest) {
+		t.Errorf("error = %v, want ErrInvalidRequest", err)
+	}
+}
+
+func TestMCPServersNeverProduceAnInvocation(t *testing.T) {
+	inv, err := onPath(t).StreamCommand(agentic.Request{
+		Prompt:     "hi",
+		MCPServers: map[string]agentic.MCPServer{"files": {Command: "files-mcp"}},
+	})
+
+	if err == nil {
+		t.Fatalf("an MCP server produced the invocation %q instead of a refusal", inv.Args)
 	}
 	if !errors.Is(err, agentic.ErrInvalidRequest) {
 		t.Errorf("error = %v, want ErrInvalidRequest", err)

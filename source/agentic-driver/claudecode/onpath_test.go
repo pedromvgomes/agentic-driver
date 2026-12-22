@@ -3,6 +3,7 @@ package claudecode
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -87,7 +88,12 @@ func TestBothProvidersSpeakTheSameDialect(t *testing.T) {
 		t.Fatalf("NewOnPath: %v", err)
 	}
 
-	req := agentic.Request{Prompt: "hi", Model: "opus", MaxTurns: 2}
+	req := agentic.Request{
+		Prompt:     "hi",
+		Model:      "opus",
+		MaxTurns:   2,
+		MCPServers: map[string]agentic.MCPServer{"files": {Command: "files-mcp", Env: map[string]string{"TOKEN": "t"}}},
+	}
 
 	a, err := vendored.StreamCommand(req)
 	if err != nil {
@@ -104,6 +110,9 @@ func TestBothProvidersSpeakTheSameDialect(t *testing.T) {
 		if a.Args[i] != b.Args[i] {
 			t.Errorf("argv differs at %d: %q vs %q", i, a.Args[i], b.Args[i])
 		}
+	}
+	if !maps.Equal(a.Env, b.Env) {
+		t.Errorf("environment differs between providers:\nvendored = %q\non path  = %q", a.Env, b.Env)
 	}
 	if !bytes.Equal(a.Stdin, b.Stdin) {
 		t.Errorf("stdin differs between providers:\nvendored = %q\non path  = %q", a.Stdin, b.Stdin)

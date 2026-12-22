@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -170,8 +172,13 @@ func (p *Provider) SigningIdentity() string {
 // variable. It outranks an injected token, it is invisible to `env`, and a
 // perfectly constructed environment does not touch it. Refusing to load
 // settings files at all is the only thing that closes it.
+//
+// --strict-mcp-config limits the run to the servers of --mcp-config, and to none
+// when that flag is absent. It is on every run, because an MCP server is a
+// command: without it the account's connectors load, and a checkout's .mcp.json
+// can name a command for the CLI to start.
 func (p *dialect) baseArgs() []string {
-	return []string{"--setting-sources", ""}
+	return []string{"--setting-sources", "", "--strict-mcp-config"}
 }
 
 // StreamCommand renders a Request as `claude -p`.
@@ -192,10 +199,18 @@ func (p *dialect) StreamCommand(req agentic.Request) (agentic.Invocation, error)
 	if err != nil {
 		return agentic.Invocation{}, err
 	}
+	mcpArgs, mcpEnv, err := p.MCPArgs(req.MCPServers)
+	if err != nil {
+		return agentic.Invocation{}, err
+	}
+	env := p.dialectEnv()
+	maps.Copy(env, mcpEnv)
+
 	args := append(p.baseArgs(), "-p", "--output-format", "stream-json", "--verbose")
+	args = append(args, common...)
 	return agentic.Invocation{
-		Args:  append(args, common...),
-		Env:   p.dialectEnv(),
+		Args:  append(args, mcpArgs...),
+		Env:   env,
 		Stdin: []byte(req.Prompt),
 	}, nil
 }
@@ -261,6 +276,110 @@ func (p *dialect) SystemPromptArgs(prompt string) []string {
 		return nil
 	}
 	return []string{"--append-system-prompt", prompt}
+}
+
+// mcpServerName is what a server's name may be. The CLI builds the name of each
+// of its tools from it, as mcp__<server>__<tool>.
+var mcpServerName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// mcpServerSpec is the wire shape of one --mcp-config entry.
+type mcpServerSpec struct {
+	// Type is "http" for a URL. The CLI drops a URL entry that carries no type,
+	// without an error.
+	Type    string            `json:"type,omitempty"`
+	Command string            `json:"command,omitempty"`
+	Args    []string          `json:"args,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	URL     string            `json:"url,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
+// MCPArgs defines the run's MCP servers as one inline --mcp-config document.
+//
+// Every value of Env and Headers becomes a generated variable, and the document
+// holds only the `${NAME}` the CLI replaces with it.
+//
+// The CLI makes that replacement in the command, the arguments and the URL too,
+// so one of those containing `${` also travels as a variable. The CLI does not
+// expand the text it substitutes there, which is what keeps it literal. It does
+// expand a header a second time, so a header value containing `${` cannot be
+// delivered as written and is refused.
+//
+// Servers and keys are visited in order, so the same request renders the same
+// argv and environment every time.
+func (p *dialect) MCPArgs(servers map[string]agentic.MCPServer) ([]string, map[string]string, error) {
+	if len(servers) == 0 {
+		return nil, nil, nil
+	}
+
+	env := map[string]string{}
+	reference := func(value string) string {
+		name := "AGENTIC_MCP_" + strconv.Itoa(len(env)+1)
+		env[name] = value
+		return "${" + name + "}"
+	}
+	literal := func(s string) string {
+		if strings.Contains(s, "${") {
+			return reference(s)
+		}
+		return s
+	}
+	references := func(values map[string]string) map[string]string {
+		out := make(map[string]string, len(values))
+		for _, key := range slices.Sorted(maps.Keys(values)) {
+			out[key] = reference(values[key])
+		}
+		return out
+	}
+
+	specs := make(map[string]mcpServerSpec, len(servers))
+	for _, name := range slices.Sorted(maps.Keys(servers)) {
+		s := servers[name]
+		if err := checkMCPServer(name, s); err != nil {
+			return nil, nil, err
+		}
+		spec := mcpServerSpec{Command: literal(s.Command), URL: literal(s.URL)}
+		if s.URL != "" {
+			spec.Type = "http"
+		}
+		for _, arg := range s.Args {
+			spec.Args = append(spec.Args, literal(arg))
+		}
+		spec.Env = references(s.Env)
+		spec.Headers = references(s.Headers)
+		specs[name] = spec
+	}
+
+	encoded, err := json.Marshal(map[string]any{"mcpServers": specs})
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: encoding MCP servers: %w", agentic.ErrInvalidRequest, err)
+	}
+	if len(encoded) >= maxArgLen {
+		return nil, nil, fmt.Errorf("%w: MCP server definitions of %d bytes do not fit in one argument, which is limited to %d",
+			agentic.ErrInvalidRequest, len(encoded), maxArgLen-1)
+	}
+	return []string{"--mcp-config", string(encoded)}, env, nil
+}
+
+// checkMCPServer refuses a definition that does not say one thing. No message
+// carries a value of Env or Headers, which are secrets.
+func checkMCPServer(name string, s agentic.MCPServer) error {
+	switch {
+	case !mcpServerName.MatchString(name):
+		return fmt.Errorf("%w: MCP server name %q is not made of letters, digits, underscores and hyphens", agentic.ErrInvalidRequest, name)
+	case (s.Command == "") == (s.URL == ""):
+		return fmt.Errorf("%w: MCP server %q needs exactly one of Command and URL", agentic.ErrInvalidRequest, name)
+	case s.Command == "" && (len(s.Args) > 0 || len(s.Env) > 0):
+		return fmt.Errorf("%w: MCP server %q has Args or Env without a Command", agentic.ErrInvalidRequest, name)
+	case s.URL == "" && len(s.Headers) > 0:
+		return fmt.Errorf("%w: MCP server %q has Headers without a URL", agentic.ErrInvalidRequest, name)
+	}
+	for _, header := range slices.Sorted(maps.Keys(s.Headers)) {
+		if strings.Contains(s.Headers[header], "${") {
+			return fmt.Errorf("%w: MCP server %q: the value of header %q contains ${, which the CLI would expand", agentic.ErrInvalidRequest, name, header)
+		}
+	}
+	return nil
 }
 
 // SchemaArgs binds the final answer to a JSON Schema.
@@ -559,6 +678,7 @@ var (
 
 	_ agentic.SchemaConstrainer = (*Provider)(nil)
 	_ agentic.SystemPrompter    = (*Provider)(nil)
+	_ agentic.MCPConfigurer     = (*Provider)(nil)
 
 	// The same dialect, minus the two capabilities that depend on owning the
 	// binary. A PathProvider that gained a Pinner would be claiming to have
@@ -575,6 +695,7 @@ var (
 
 	_ agentic.SchemaConstrainer = (*PathProvider)(nil)
 	_ agentic.SystemPrompter    = (*PathProvider)(nil)
+	_ agentic.MCPConfigurer     = (*PathProvider)(nil)
 )
 
 // Install downloads and verifies a version.

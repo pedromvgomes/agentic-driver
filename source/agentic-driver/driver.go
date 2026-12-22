@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
+	"slices"
 	"time"
 )
 
@@ -373,6 +375,13 @@ func (d *Driver) prepare(req Request) (Request, error) {
 		}
 	}
 
+	// A dropped server leaves a run that answers without the tools it was given.
+	if len(req.MCPServers) > 0 {
+		if _, ok := d.provider.(MCPConfigurer); !ok {
+			return req, fmt.Errorf("%w: %s", ErrMCPUnsupported, d.descriptor.ID)
+		}
+	}
+
 	// Same direction of failure, in cost rather than authority: a CLI with no
 	// bound runs the loop as long as it likes while the caller believes it
 	// capped one.
@@ -486,12 +495,26 @@ func (d *Driver) command(ctx context.Context, inv Invocation, env []string, work
 }
 
 // suffix renders captured stderr for an error message, redacted and bounded.
-func (d *Driver) suffix(stderr []byte) string {
-	// The driver's own token is passed as known material: a token format no
-	// pattern in redact.go anticipates is still removed by exact match.
-	s := detail(stderr, d.creds.token)
+func (d *Driver) suffix(stderr []byte, req Request) string {
+	// The driver's own token and the request's MCP secrets are passed as known
+	// material: a format no pattern in redact.go anticipates is still removed by
+	// exact match.
+	s := detail(stderr, append(mcpSecrets(req.MCPServers), d.creds.token)...)
 	if s == "" {
 		return ""
 	}
 	return ": " + s
+}
+
+// mcpSecrets lists every Env and Headers value of servers, longest first. A
+// value that is part of a longer one would otherwise be replaced first and
+// leave the rest of the longer one readable.
+func mcpSecrets(servers map[string]MCPServer) []string {
+	var secrets []string
+	for _, s := range servers {
+		secrets = slices.AppendSeq(secrets, maps.Values(s.Env))
+		secrets = slices.AppendSeq(secrets, maps.Values(s.Headers))
+	}
+	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
+	return secrets
 }

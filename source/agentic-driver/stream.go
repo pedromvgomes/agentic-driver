@@ -128,14 +128,14 @@ func (d *Driver) Stream(ctx context.Context, req Request) (iter.Seq2[Event, erro
 
 		if decodeErr != nil {
 			yield(Event{}, fmt.Errorf("%w: %s emitted an unreadable event: %w%s",
-				ErrProviderUnavailable, d.descriptor.ID, decodeErr, d.suffix(stderr.Bytes())))
+				ErrProviderUnavailable, d.descriptor.ID, decodeErr, d.suffix(stderr.Bytes(), req)))
 			return
 		}
 
 		// Every remaining failure is reported through the same helper, so a
 		// stream ends the way a Run does.
 		result, complete := decoder.Result()
-		if err := d.streamEnd(parent, ctx, waitErr, scanner.Err(), stderr.Bytes(), timeout, complete); err != nil {
+		if err := d.streamEnd(parent, ctx, req, waitErr, scanner.Err(), stderr.Bytes(), timeout, complete); err != nil {
 			yield(Event{}, err)
 			return
 		}
@@ -158,7 +158,7 @@ func (d *Driver) Stream(ctx context.Context, req Request) (iter.Seq2[Event, erro
 // Run: the answer arrived and was paid for, and a CLI that flushes its last
 // event and then hangs holding stdout open has stalled in its teardown, not in
 // the work.
-func (d *Driver) streamEnd(parent, ctx context.Context, waitErr, scanErr error, stderr []byte, timeout time.Duration, complete bool) error {
+func (d *Driver) streamEnd(parent, ctx context.Context, req Request, waitErr, scanErr error, stderr []byte, timeout time.Duration, complete bool) error {
 	switch {
 	case parent.Err() != nil:
 		// Never reported as a success. Everything else here is a question of
@@ -169,13 +169,13 @@ func (d *Driver) streamEnd(parent, ctx context.Context, waitErr, scanErr error, 
 		return nil
 	case ctx.Err() != nil:
 		return fmt.Errorf("%w: %s did not finish within %s%s",
-			ErrProviderUnavailable, d.descriptor.ID, timeout, d.suffix(stderr))
+			ErrProviderUnavailable, d.descriptor.ID, timeout, d.suffix(stderr, req))
 	case scanErr != nil && !errors.Is(scanErr, io.EOF):
 		return fmt.Errorf("%w: %s: reading the event stream: %w%s",
-			ErrProviderUnavailable, d.descriptor.ID, scanErr, d.suffix(stderr))
+			ErrProviderUnavailable, d.descriptor.ID, scanErr, d.suffix(stderr, req))
 	case waitErr != nil:
 		return fmt.Errorf("%w: %s exited before the stream ended: %w%s",
-			ErrProviderUnavailable, d.descriptor.ID, waitErr, d.suffix(stderr))
+			ErrProviderUnavailable, d.descriptor.ID, waitErr, d.suffix(stderr, req))
 	}
 
 	// A clean exit that never said how the turn ended. Positive evidence of a
@@ -184,7 +184,7 @@ func (d *Driver) streamEnd(parent, ctx context.Context, waitErr, scanErr error, 
 	// error takes this path when the CLI rejects a flag and exits zero, and so
 	// does a stream truncated at exactly a line boundary.
 	return fmt.Errorf("%w: %s ended without a result%s",
-		ErrProviderUnavailable, d.descriptor.ID, d.suffix(stderr))
+		ErrProviderUnavailable, d.descriptor.ID, d.suffix(stderr, req))
 }
 
 // boundedBuffer collects output up to a limit and then discards, so a child
