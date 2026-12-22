@@ -3,11 +3,18 @@
 package agentictest
 
 import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sync"
 	"testing"
 
@@ -29,7 +36,8 @@ type Reply struct {
 // and Schema, none of them changes the answer.
 //
 // A session is the file <store>/<id>.jsonl, holding each run's prompt and reply
-// as one JSON line each.
+// as one JSON line each. StandIns with separate stores share no session, so a
+// session moves between them only through a saved copy.
 type StandIn struct {
 	store string
 	path  string
@@ -136,6 +144,173 @@ func (d *standInDecoder) Result() (agentic.Result, bool) {
 	return d.result, d.result.SessionID != ""
 }
 
+// standInVersion is the CLI version a saved copy reports.
+const standInVersion = "1.0.0"
+
+// standInRecordName is the first entry of a saved copy. The session file,
+// named <id>.jsonl, is the second and last.
+const standInRecordName = "record.json"
+
+// standInRecordLimit bounds what reading a record holds in memory.
+const standInRecordLimit = 64 << 10
+
+// standInSessionID matches an id that names no path.
+var standInSessionID = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+type standInRecord struct {
+	Provider  string `json:"provider"`
+	SessionID string `json:"session_id"`
+	WorkDir   string `json:"work_dir"`
+	Version   string `json:"version"`
+}
+
+func (r standInRecord) saved() agentic.SavedSession {
+	return agentic.SavedSession{SessionID: r.SessionID, WorkDir: r.WorkDir, CLIVersion: r.Version}
+}
+
+// SaveSession writes a gzipped tar of the record and the session file.
+func (s *StandIn) SaveSession(_ context.Context, at agentic.SessionLocation, w io.Writer) (agentic.SavedSession, error) {
+	var none agentic.SavedSession
+	if !standInSessionID.MatchString(at.SessionID) {
+		return none, fmt.Errorf("%w: the session id is not a plain name", agentic.ErrSessionCopy)
+	}
+	name := at.SessionID + ".jsonl"
+	session, err := os.Open(filepath.Join(s.store, name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return none, fmt.Errorf("%w: %s", agentic.ErrSessionNotFound, at.SessionID)
+	}
+	if err != nil {
+		return none, err
+	}
+	defer func() { _ = session.Close() }()
+	info, err := session.Stat()
+	if err != nil {
+		return none, err
+	}
+
+	record := standInRecord{Provider: s.Descriptor().ID, SessionID: at.SessionID, WorkDir: at.WorkDir, Version: standInVersion}
+	encoded, err := json.Marshal(record)
+	if err != nil {
+		return none, err
+	}
+
+	// The writers are closed only on success, so a failed save leaves a stream
+	// without a gzip trailer.
+	zw := gzip.NewWriter(w)
+	tw := tar.NewWriter(zw)
+	if err := tw.WriteHeader(&tar.Header{Name: standInRecordName, Mode: 0o600, Size: int64(len(encoded))}); err != nil {
+		return none, err
+	}
+	if _, err := tw.Write(encoded); err != nil {
+		return none, err
+	}
+	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: info.Size()}); err != nil {
+		return none, err
+	}
+	if _, err := io.Copy(tw, session); err != nil {
+		return none, err
+	}
+	if err := tw.Close(); err != nil {
+		return none, err
+	}
+	if err := zw.Close(); err != nil {
+		return none, err
+	}
+	return record.saved(), nil
+}
+
+// RestoreSession puts the session file of a copy into the store, replacing any
+// held under the same id.
+func (s *StandIn) RestoreSession(_ context.Context, at agentic.SessionLocation, r io.Reader) (agentic.SavedSession, error) {
+	var none agentic.SavedSession
+	// The session is buffered beside its destination, so the rename that
+	// installs it is atomic.
+	buffer, err := os.CreateTemp(s.store, ".restore-*")
+	if err != nil {
+		return none, err
+	}
+	defer func() {
+		_ = buffer.Close()
+		_ = os.Remove(buffer.Name()) // Already renamed after a success.
+	}()
+
+	record, err := s.readCopy(r, buffer)
+	if err != nil {
+		// A failure to write the buffer says nothing about the copy.
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) && pathErr.Path == buffer.Name() {
+			return none, err
+		}
+		return none, fmt.Errorf("%w: %w", agentic.ErrSessionCopy, err)
+	}
+	if record.WorkDir != at.WorkDir {
+		return none, fmt.Errorf("%w: saved at %s, restored at %s", agentic.ErrWorkDirMismatch, record.WorkDir, at.WorkDir)
+	}
+	if err := buffer.Close(); err != nil {
+		return none, err
+	}
+	if err := os.Rename(buffer.Name(), filepath.Join(s.store, record.SessionID+".jsonl")); err != nil {
+		return none, err
+	}
+	return record.saved(), nil
+}
+
+// readCopy checks the whole copy in r and writes its session file to session.
+func (s *StandIn) readCopy(r io.Reader, session io.Writer) (standInRecord, error) {
+	var record standInRecord
+	zr, err := gzip.NewReader(r)
+	if err != nil {
+		return record, err
+	}
+	tr := tar.NewReader(zr)
+	next := func(name string) error {
+		header, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return fmt.Errorf("no entry %q: %w", name, io.ErrUnexpectedEOF)
+		}
+		if err != nil {
+			return err
+		}
+		if header.Name != name || header.Typeflag != tar.TypeReg {
+			return fmt.Errorf("unexpected entry %q", header.Name)
+		}
+		return nil
+	}
+
+	if err := next(standInRecordName); err != nil {
+		return record, err
+	}
+	encoded, err := io.ReadAll(io.LimitReader(tr, standInRecordLimit))
+	if err != nil {
+		return record, err
+	}
+	if err := json.Unmarshal(encoded, &record); err != nil {
+		return record, err
+	}
+	if record.Provider != s.Descriptor().ID {
+		return record, fmt.Errorf("saved by provider %q", record.Provider)
+	}
+	if !standInSessionID.MatchString(record.SessionID) {
+		return record, errors.New("the session id is not a plain name")
+	}
+
+	if err := next(record.SessionID + ".jsonl"); err != nil {
+		return record, err
+	}
+	if _, err := io.Copy(session, tr); err != nil {
+		return record, err
+	}
+	switch header, err := tr.Next(); {
+	case err == nil:
+		return record, fmt.Errorf("unexpected entry %q", header.Name)
+	case !errors.Is(err, io.EOF):
+		return record, err
+	}
+	// The gzip checksum is at the end of the stream, past the end of the tar.
+	_, err = io.Copy(io.Discard, zr)
+	return record, err
+}
+
 // DenyEnv names nothing: no variable redirects the stand-in.
 func (s *StandIn) DenyEnv() []string { return nil }
 
@@ -179,4 +354,5 @@ var (
 	_ agentic.MCPConfigurer     = (*StandIn)(nil)
 	_ agentic.TurnLimiter       = (*StandIn)(nil)
 	_ agentic.SchemaConstrainer = (*StandIn)(nil)
+	_ agentic.SessionSaver      = (*StandIn)(nil)
 )

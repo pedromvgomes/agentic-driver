@@ -1,6 +1,7 @@
 package agentic_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -130,6 +131,46 @@ func ExampleDriver_Run_resume() {
 	second, err := driver.Run(ctx, agentic.Request{
 		Prompt:    "Now list its exported functions.",
 		SessionID: first.SessionID,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(second.Text)
+}
+
+// A session that has ended its turn is saved to a stream and restored from it,
+// on another machine if need be, with the working copy at the same path. A
+// provider that cannot save answers ErrSaveUnsupported.
+func ExampleDriver_SaveSession() {
+	driver := mustDriver()
+	ctx := context.Background()
+	const workDir = "/var/lib/agents/work"
+
+	first, err := driver.Run(ctx, agentic.Request{Prompt: "Read main.go.", WorkDir: workDir})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// The copy is as sensitive as the session. One left by a failed save is to
+	// be discarded.
+	var copied bytes.Buffer
+	if _, err := driver.SaveSession(ctx, first.SessionID, workDir, &copied); err != nil {
+		if errors.Is(err, agentic.ErrSaveUnsupported) {
+			fmt.Println("this provider cannot save a session")
+			return
+		}
+		log.Fatal(err)
+	}
+
+	saved, err := driver.RestoreSession(ctx, workDir, &copied)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	second, err := driver.Run(ctx, agentic.Request{
+		Prompt:    "Now list its exported functions.",
+		SessionID: saved.SessionID,
+		WorkDir:   workDir,
 	})
 	if err != nil {
 		log.Fatal(err)
