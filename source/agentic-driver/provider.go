@@ -194,6 +194,18 @@ type Disallower interface {
 	DisallowArgs(tools []string) ([]string, error)
 }
 
+// SystemPrompter is optional: the provider can add to the CLI's own system
+// prompt for one run.
+//
+// A capability rather than a Request field every provider honours, because a
+// dropped system prompt fails silently: the run answers the prompt, without the
+// instructions it was meant to answer under.
+type SystemPrompter interface {
+	// SystemPromptArgs returns the arguments that append prompt to the system
+	// prompt, or none for an empty prompt.
+	SystemPromptArgs(prompt string) []string
+}
+
 // Agent is one entry in a Request's roster.
 //
 // Deliberately two fields. Both are documented by the CLIs this drives; a
@@ -391,6 +403,9 @@ type Descriptor struct {
 type Request struct {
 	// Prompt is the single-shot instruction.
 	Prompt string
+	// SystemPrompt is appended to the CLI's own system prompt, which stays in
+	// force. Empty appends nothing. It requires a SystemPrompter.
+	SystemPrompt string
 	// Model names a model, or is empty for the driver's WithModel default and
 	// then the CLI's own. A provider implementing ModelResolver also accepts a
 	// family alias such as "opus" here.

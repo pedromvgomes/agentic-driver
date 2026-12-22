@@ -489,6 +489,20 @@ func TestDisallowedToolsAreRefusedByAProviderThatCannotApplyThem(t *testing.T) {
 	}
 }
 
+// A dropped system prompt leaves a run answering without its instructions.
+func TestASystemPromptIsRefusedByAProviderThatCannotApplyIt(t *testing.T) {
+	fake := (&agentictest.Fake{Stdout: okEnvelope}).Build(t)
+	d := driver(t, &stub{}, fake)
+
+	_, err := d.Run(t.Context(), agentic.Request{Prompt: "hi", SystemPrompt: "be terse"})
+	if !errors.Is(err, agentic.ErrSystemPromptUnsupported) {
+		t.Fatalf("error = %v, want ErrSystemPromptUnsupported", err)
+	}
+	if fake.Ran() {
+		t.Error("a system prompt the provider cannot apply still spawned a process")
+	}
+}
+
 // An empty roster is the absence of a request, not a request a provider has to
 // be able to honour — refusing it would make the field unusable to any caller
 // that builds one conditionally.

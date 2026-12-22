@@ -159,6 +159,25 @@ func TestResumeAgainstTheRealCLI(t *testing.T) {
 	}
 }
 
+// The instruction is only in the system prompt, so a reply that follows it
+// shows the flag took effect.
+func TestAnAppendedSystemPromptReachesTheRealCLI(t *testing.T) {
+	d := integrationDriver(t)
+
+	got, err := d.Run(t.Context(), agentic.Request{
+		Prompt:       "Say hello.",
+		SystemPrompt: "Every reply must include the word pomegranate.",
+		Model:        "haiku",
+		MaxTurns:     1,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !strings.Contains(strings.ToLower(got.Text), "pomegranate") {
+		t.Errorf("the turn answered %q, so it did not see the system prompt", got.Text)
+	}
+}
+
 // Setting a model is only half of it. The other half is asking what actually
 // answered — a flag the CLI silently ignored, or an alias that resolved to
 // something else, produces a perfectly good reply from the wrong model, and the

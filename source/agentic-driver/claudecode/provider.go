@@ -227,6 +227,11 @@ func (p *dialect) commonArgs(req agentic.Request) ([]string, error) {
 		return nil, err
 	}
 	args = append(args, denyArgs...)
+	if len(req.SystemPrompt) >= maxArgLen {
+		return nil, fmt.Errorf("%w: a system prompt of %d bytes does not fit in one argument, which is limited to %d",
+			agentic.ErrInvalidRequest, len(req.SystemPrompt), maxArgLen-1)
+	}
+	args = append(args, p.SystemPromptArgs(req.SystemPrompt)...)
 	agentArgs, err := p.AgentArgs(req.Agents)
 	if err != nil {
 		return nil, err
@@ -240,6 +245,22 @@ func (p *dialect) commonArgs(req agentic.Request) ([]string, error) {
 		args = append(args, schemaArgs...)
 	}
 	return args, nil
+}
+
+// maxArgLen is Linux's cap on a single argv element, terminating NUL included.
+// An argument that reaches it fails at exec with E2BIG.
+const maxArgLen = 128 * 1024
+
+// SystemPromptArgs appends to the CLI's system prompt. --append-system-prompt
+// keeps the built-in prompt, where --system-prompt replaces it.
+//
+// The text is a single argv element, so StreamCommand refuses one of maxArgLen
+// bytes or more.
+func (p *dialect) SystemPromptArgs(prompt string) []string {
+	if prompt == "" {
+		return nil
+	}
+	return []string{"--append-system-prompt", prompt}
 }
 
 // SchemaArgs binds the final answer to a JSON Schema.
@@ -537,6 +558,7 @@ var (
 	_ agentic.Installer = (*Provider)(nil)
 
 	_ agentic.SchemaConstrainer = (*Provider)(nil)
+	_ agentic.SystemPrompter    = (*Provider)(nil)
 
 	// The same dialect, minus the two capabilities that depend on owning the
 	// binary. A PathProvider that gained a Pinner would be claiming to have
@@ -552,6 +574,7 @@ var (
 	_ agentic.TurnLimiter   = (*PathProvider)(nil)
 
 	_ agentic.SchemaConstrainer = (*PathProvider)(nil)
+	_ agentic.SystemPrompter    = (*PathProvider)(nil)
 )
 
 // Install downloads and verifies a version.

@@ -97,6 +97,9 @@ func TestAbsentCapabilitiesAreAbsentFromTheType(t *testing.T) {
 	if _, ok := p.(agentic.Disallower); ok {
 		t.Error("codex implements Disallower, but its nearest analogue is a single switch over five tools, not a per-tool control")
 	}
+	if _, ok := p.(agentic.SystemPrompter); ok {
+		t.Error("codex implements SystemPrompter, but it has no flag that appends to the system prompt")
+	}
 }
 
 // The honest outcome: codex constrains a run by sandbox, not by tool. Its
@@ -135,6 +138,17 @@ func TestADenyListNeverProducesAnInvocation(t *testing.T) {
 
 	if err == nil {
 		t.Fatalf("a deny-list produced the invocation %q instead of a refusal", inv.Args)
+	}
+	if !errors.Is(err, agentic.ErrInvalidRequest) {
+		t.Errorf("error = %v, want ErrInvalidRequest", err)
+	}
+}
+
+func TestASystemPromptNeverProducesAnInvocation(t *testing.T) {
+	inv, err := onPath(t).StreamCommand(agentic.Request{Prompt: "hi", SystemPrompt: "be terse"})
+
+	if err == nil {
+		t.Fatalf("a system prompt produced the invocation %q instead of a refusal", inv.Args)
 	}
 	if !errors.Is(err, agentic.ErrInvalidRequest) {
 		t.Errorf("error = %v, want ErrInvalidRequest", err)

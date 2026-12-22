@@ -365,6 +365,14 @@ func (d *Driver) prepare(req Request) (Request, error) {
 		}
 	}
 
+	// A dropped system prompt leaves a run that answers without the
+	// instructions it was given.
+	if req.SystemPrompt != "" {
+		if _, ok := d.provider.(SystemPrompter); !ok {
+			return req, fmt.Errorf("%w: %s", ErrSystemPromptUnsupported, d.descriptor.ID)
+		}
+	}
+
 	// Same direction of failure, in cost rather than authority: a CLI with no
 	// bound runs the loop as long as it likes while the caller believes it
 	// capped one.

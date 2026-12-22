@@ -279,6 +279,13 @@ func (p *dialect) StreamCommand(req agentic.Request) (agentic.Invocation, error)
 			"%w: codex has no per-tool deny-list; features.multi_agent is the nearest control, and it is not per-tool", agentic.ErrInvalidRequest)
 	}
 
+	if req.SystemPrompt != "" {
+		// Refused here as well as in Driver.prepare, for a caller reaching
+		// StreamCommand directly.
+		return agentic.Invocation{}, fmt.Errorf(
+			"%w: codex cannot append a system prompt", agentic.ErrInvalidRequest)
+	}
+
 	args := []string{"exec", "--json", "--skip-git-repo-check"}
 	if req.Model != "" {
 		args = append(args, "--model", req.Model)
@@ -595,9 +602,9 @@ func (p *dialect) DetectableBlocks() []agentic.BlockReason {
 }
 
 // Compile-time proof of which capabilities each provider claims. Neither
-// implements Resumer nor AgentDefiner nor TurnLimiter nor Disallower: absent
-// capabilities are absent from the type, and the driver answers for them
-// without spawning anything.
+// implements Resumer nor AgentDefiner nor TurnLimiter nor Disallower nor
+// SystemPrompter: absent capabilities are absent from the type, and the driver
+// answers for them without spawning anything.
 //
 // TurnLimiter is absent because codex has no turn bound to express, and
 // AgentDefiner because it has no vocabulary for declaring a roster on the

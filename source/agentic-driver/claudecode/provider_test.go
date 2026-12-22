@@ -110,6 +110,53 @@ func TestAPromptLargerThanAnArgvElementReachesTheCLIOnStdin(t *testing.T) {
 	}
 }
 
+// Appending keeps the CLI's built-in system prompt, which --system-prompt
+// would replace.
+func TestASystemPromptIsAppendedRatherThanReplacingTheCLIsOwn(t *testing.T) {
+	const prompt = "Answer in French.\nBe terse."
+	inv, err := testProvider(t).StreamCommand(agentic.Request{Prompt: "hi", SystemPrompt: prompt})
+	if err != nil {
+		t.Fatalf("StreamCommand: %v", err)
+	}
+
+	i := slices.Index(inv.Args, "--append-system-prompt")
+	if i < 0 || i+1 >= len(inv.Args) || inv.Args[i+1] != prompt {
+		t.Errorf("argv = %q, want --append-system-prompt followed by the prompt", inv.Args)
+	}
+}
+
+func TestAnEmptySystemPromptEmitsNoFlag(t *testing.T) {
+	inv, err := testProvider(t).StreamCommand(agentic.Request{Prompt: "hi"})
+	if err != nil {
+		t.Fatalf("StreamCommand: %v", err)
+	}
+	if slices.Contains(inv.Args, "--append-system-prompt") {
+		t.Errorf("argv = %q, want no --append-system-prompt", inv.Args)
+	}
+}
+
+// The system prompt is one argv element, which Linux caps at 128 KiB including
+// its terminator.
+func TestASystemPromptTooLargeForOneArgumentIsRefusedBeforeSpawning(t *testing.T) {
+	fake := (&agentictest.Fake{Stdout: string(golden(t, "stream.ndjson"))}).Build(t)
+	d, err := agentic.New(testProvider(t), agentic.WithBinary(fake.Path()))
+	if err != nil {
+		t.Fatalf("agentic.New: %v", err)
+	}
+
+	_, err = d.Run(t.Context(), agentic.Request{Prompt: "hi", SystemPrompt: strings.Repeat("a", 128*1024)})
+	if !errors.Is(err, agentic.ErrInvalidRequest) {
+		t.Fatalf("error = %v, want ErrInvalidRequest", err)
+	}
+	if fake.Ran() {
+		t.Error("an oversized system prompt still spawned a process")
+	}
+
+	if _, err := d.Run(t.Context(), agentic.Request{Prompt: "hi", SystemPrompt: strings.Repeat("a", 128*1024-1)}); err != nil {
+		t.Errorf("Run with the largest system prompt that fits: %v", err)
+	}
+}
+
 // The CLI updates itself by default, and the pin exists precisely so the
 // envelope schema and flag spelling stay the ones this package was written
 // against.
