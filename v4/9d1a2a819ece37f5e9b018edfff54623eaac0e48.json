@@ -1,0 +1,7 @@
+{
+  "agentic-driver": {
+    "covered": 1514,
+    "total": 1649,
+    "producer": "go 1.27.5"
+  }
+}
