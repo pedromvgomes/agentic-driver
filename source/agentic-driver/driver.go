@@ -37,6 +37,8 @@ type Driver struct {
 	path    string
 	home    string
 	workDir string
+
+	sshAgent bool
 }
 
 // Option configures a Driver.
@@ -76,6 +78,13 @@ func WithChildPath(p string) Option {
 // configuration — nominate a directory to prevent that.
 func WithHome(dir string) Option {
 	return func(d *Driver) { d.home = dir }
+}
+
+// WithSSHAgent passes the parent's SSH_AUTH_SOCK to an isolated child, when the
+// parent has one. An ambient child inherits it regardless. See Isolated for what
+// the socket grants.
+func WithSSHAgent() Option {
+	return func(d *Driver) { d.sshAgent = true }
 }
 
 // WithWorkDir sets the working directory for invocations that do not set
