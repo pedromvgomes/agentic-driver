@@ -1,0 +1,7 @@
+{
+  "agentic-driver": {
+    "above": 0,
+    "worst": 28.805212620027426,
+    "producer": "go 1.27.5"
+  }
+}
