@@ -264,12 +264,14 @@ func (p *dialect) NewDecoder(req agentic.Request) agentic.Decoder {
 
 // decoder folds one run of `--output-format stream-json --verbose`.
 //
-// Claude Code puts everything a Result needs on the single terminal line, so
-// the only state this carries is that line's verdict. It is a decoder rather
-// than a function of the last line anyway, because the interface has to serve
-// a CLI that spreads a result across a whole stream.
+// One process can print several result lines: a subagent left in the background
+// finishes after the turn has answered, and the CLI runs on and reports again,
+// ending with a line that carries no answer at all. The last line is therefore
+// not always the verdict, and this keeps the one that is.
 type decoder struct {
 	*dialect
+	// result is the chosen line as Parse read it, with Usage and Turns folded
+	// over every line so far.
 	result   agentic.Result
 	complete bool
 	// schema records that the run was required to answer in a shape. Parse
@@ -334,22 +336,7 @@ func (d *decoder) Decode(line []byte) (agentic.Event, error) {
 		if err != nil {
 			return agentic.Event{}, err
 		}
-		// Structured answers a constraint, so a run that carried none has none.
-		// Parse reports the envelope as it stands, which is the right job for
-		// something a caller can invoke on a document directly; deciding what
-		// the run was ASKED for belongs to the only thing that knows.
-		if !d.schema {
-			result.Structured = nil
-		} else if !isPayload(result.Structured) {
-			// The CLI calls this a success: exit 0, is_error false, subtype
-			// "success", and a result field holding the agent's prose account
-			// of why it could not satisfy the schema. It is not a success to a
-			// caller that asked for JSON, and nothing else in the envelope
-			// marks it, so the verdict is corrected here.
-			result.Structured = nil
-			result.IsError = true
-		}
-		d.result, d.complete = result, true
+		d.fold(result)
 		// Recorded, not yielded. The driver builds the terminal event from
 		// Result, so a stream cannot announce one outcome and its fold another.
 		return agentic.Event{}, nil
@@ -359,8 +346,72 @@ func (d *decoder) Decode(line []byte) (agentic.Event, error) {
 	}
 }
 
-// Result is the verdict the terminal line carried.
-func (d *decoder) Result() (agentic.Result, bool) { return d.result, d.complete }
+// fold takes in one result line.
+//
+// Each line counts the tokens and turns since the line before it, so those are
+// summed. Its cost is the session's running total, so the latest one stands.
+func (d *decoder) fold(line agentic.Result) {
+	usage, turns := line.Usage, line.Turns
+	usage.InputTokens += d.result.Usage.InputTokens
+	usage.OutputTokens += d.result.Usage.OutputTokens
+	usage.CacheReadTokens += d.result.Usage.CacheReadTokens
+	usage.CacheCreationTokens += d.result.Usage.CacheCreationTokens
+	turns += d.result.Turns
+
+	if !d.complete || d.supersedes(line) {
+		d.result = line
+	}
+	d.result.Usage, d.result.Turns = usage, turns
+	d.complete = true
+}
+
+// supersedes reports whether a later result line replaces the chosen one.
+//
+// A line that answers nothing replaces only another such line. Under a schema,
+// prose does not replace a payload either: it would turn an answer the caller
+// can use into an unmet constraint. An error always replaces, because a run
+// that went on to fail did not end on its earlier answer.
+func (d *decoder) supersedes(line agentic.Result) bool {
+	if d.schema && isPayload(d.result.Structured) {
+		return isPayload(line.Structured) || line.IsError
+	}
+	return answers(line) || !answers(d.result)
+}
+
+// answers reports whether a result line, as Parse read it, says anything.
+//
+// It has to be asked before the unmet-constraint correction, which marks an
+// empty line as an error and would make it look like an answer.
+func answers(line agentic.Result) bool {
+	return isPayload(line.Structured) || line.IsError || line.Text != ""
+}
+
+// Result is the verdict of the chosen line, judged against what the run was
+// asked for.
+//
+// Parse reports the envelope as it stands, which is the right job for something
+// a caller can invoke on a document directly; only the decoder knows whether
+// the run carried a schema.
+func (d *decoder) Result() (agentic.Result, bool) {
+	result := d.result
+	if !d.complete {
+		return result, false
+	}
+
+	if !d.schema {
+		// Structured answers a constraint, so a run that carried none has none.
+		result.Structured = nil
+	} else if !isPayload(result.Structured) {
+		// The CLI calls this a success: exit 0, is_error false, subtype
+		// "success", and a result field holding the agent's prose account
+		// of why it could not satisfy the schema. It is not a success to a
+		// caller that asked for JSON, and nothing else in the envelope
+		// marks it, so the verdict is corrected here.
+		result.Structured = nil
+		result.IsError = true
+	}
+	return result, true
+}
 
 // assistantEvent renders one assistant turn.
 //

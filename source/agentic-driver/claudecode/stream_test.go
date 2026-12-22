@@ -336,3 +336,95 @@ func TestAnUnreadableResultLineIsStillAnError(t *testing.T) {
 		t.Error("an unreadable result line was accepted")
 	}
 }
+
+// foldLines folds result lines written inline, for the orders no capture holds.
+func foldLines(t *testing.T, req agentic.Request, lines ...string) agentic.Result {
+	t.Helper()
+
+	_, decoder := events(t, testProvider(t), []byte(strings.Join(lines, "\n")), req)
+	result, complete := decoder.Result()
+	if !complete {
+		t.Fatal("the result lines folded to no result")
+	}
+	return result
+}
+
+// A process whose subagent outlives the first answer reports again, and ends
+// on a line with no answer. The answer is the last line that has one, while
+// what the run consumed is spread over all of them.
+func TestSeveralResultLinesFoldToTheLastAnswer(t *testing.T) {
+	_, decoder := events(t, testProvider(t), golden(t, "multi-result.ndjson"), agentic.Request{})
+	result, complete := decoder.Result()
+	if !complete {
+		t.Fatal("the stream folded to no result")
+	}
+
+	if !strings.HasPrefix(result.Text, `{"status":"plan"`) {
+		t.Errorf("Text = %q, want the second line's plan", result.Text)
+	}
+	if result.IsError || result.Structured != nil {
+		t.Errorf("IsError = %v, Structured = %s, want a clean verdict with no structured answer",
+			result.IsError, result.Structured)
+	}
+	if result.Model != "claude-opus-5-5" {
+		t.Errorf("Model = %q, want the model that answered", result.Model)
+	}
+	if result.Turns != 6 {
+		t.Errorf("Turns = %d, want the sum over the lines, 6", result.Turns)
+	}
+	want := agentic.Usage{
+		InputTokens:         10,
+		OutputTokens:        1081,
+		CacheReadTokens:     68542,
+		CacheCreationTokens: 24329,
+		CostUSD:             0.32141660000000005,
+	}
+	if result.Usage != want {
+		t.Errorf("Usage = %+v, want tokens summed and the last cost %+v", result.Usage, want)
+	}
+}
+
+// The cost is a running total that keeps growing after the answer, so it comes
+// from the last line even when the answer does not.
+func TestTheCostIsTheLastLinesWhicheverLineAnswered(t *testing.T) {
+	result := foldLines(t, agentic.Request{},
+		`{"type":"result","result":"answer","total_cost_usd":0.25}`,
+		`{"type":"result","result":"","total_cost_usd":0.5}`)
+	if result.Text != "answer" || result.Usage.CostUSD != 0.5 {
+		t.Errorf("Text = %q, CostUSD = %v, want the first line's answer at the last line's cost",
+			result.Text, result.Usage.CostUSD)
+	}
+}
+
+// A run that fails after answering has failed: reporting the earlier answer
+// would hide that, and would lose the block a caller routes on.
+func TestALaterErrorLineReplacesAnAnswer(t *testing.T) {
+	answer := `{"type":"result","result":"answer","structured_output":{"answer":"yes"}}`
+	refused := `{"type":"result","is_error":true,"api_error_status":429,"result":"limit reached"}`
+
+	for name, req := range map[string]agentic.Request{
+		"no schema": {},
+		"schema":    {Schema: schema},
+	} {
+		t.Run(name, func(t *testing.T) {
+			result := foldLines(t, req, answer, refused, `{"type":"result","result":""}`)
+			if !result.IsError || result.Text != "limit reached" || result.Structured != nil {
+				t.Errorf("result = %+v, want the error line's verdict", result)
+			}
+			if result.Blocked == nil || result.Blocked.Reason != agentic.BlockExhausted {
+				t.Errorf("Blocked = %+v, want the error line's block", result.Blocked)
+			}
+		})
+	}
+}
+
+// With no answer anywhere, the last line is the only account of how the run
+// ended.
+func TestWithNoAnswerTheLastLineIsTheVerdict(t *testing.T) {
+	result := foldLines(t, agentic.Request{},
+		`{"type":"result","result":"","modelUsage":{"first":{"inputTokens":1}}}`,
+		`{"type":"result","result":"","modelUsage":{"last":{"inputTokens":1}}}`)
+	if result.Model != "last" {
+		t.Errorf("Model = %q, want the last line's", result.Model)
+	}
+}

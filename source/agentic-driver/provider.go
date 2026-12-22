@@ -530,13 +530,19 @@ type Result struct {
 	Blocked *Block
 }
 
-// Usage is the cost of a turn. Zero means the provider did not report it.
+// Usage is what a run consumed. Zero means the provider did not report it.
+//
+// The tokens and the cost do not cover the same work, so one cannot be derived
+// from the other. The token counts are this run's, on its main model.
 type Usage struct {
 	InputTokens         int
 	OutputTokens        int
 	CacheReadTokens     int
 	CacheCreationTokens int
-	// CostUSD is the provider's own figure, not a computed one.
+	// CostUSD is the provider's own figure, not a computed one. It covers the
+	// whole session, including the runs a resumed one continues, and the models
+	// its subagents used. Adding up the CostUSD of successive runs on one
+	// session therefore counts the earlier ones again.
 	CostUSD float64
 }
 
