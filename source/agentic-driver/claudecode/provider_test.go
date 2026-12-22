@@ -110,6 +110,206 @@ func TestAPromptLargerThanAnArgvElementReachesTheCLIOnStdin(t *testing.T) {
 	}
 }
 
+// Appending keeps the CLI's built-in system prompt, which --system-prompt
+// would replace.
+func TestASystemPromptIsAppendedRatherThanReplacingTheCLIsOwn(t *testing.T) {
+	const prompt = "Answer in French.\nBe terse."
+	inv, err := testProvider(t).StreamCommand(agentic.Request{Prompt: "hi", SystemPrompt: prompt})
+	if err != nil {
+		t.Fatalf("StreamCommand: %v", err)
+	}
+
+	i := slices.Index(inv.Args, "--append-system-prompt")
+	if i < 0 || i+1 >= len(inv.Args) || inv.Args[i+1] != prompt {
+		t.Errorf("argv = %q, want --append-system-prompt followed by the prompt", inv.Args)
+	}
+}
+
+func TestAnEmptySystemPromptEmitsNoFlag(t *testing.T) {
+	inv, err := testProvider(t).StreamCommand(agentic.Request{Prompt: "hi"})
+	if err != nil {
+		t.Fatalf("StreamCommand: %v", err)
+	}
+	if slices.Contains(inv.Args, "--append-system-prompt") {
+		t.Errorf("argv = %q, want no --append-system-prompt", inv.Args)
+	}
+}
+
+// The system prompt is one argv element, which Linux caps at 128 KiB including
+// its terminator.
+func TestASystemPromptTooLargeForOneArgumentIsRefusedBeforeSpawning(t *testing.T) {
+	fake := (&agentictest.Fake{Stdout: string(golden(t, "stream.ndjson"))}).Build(t)
+	d, err := agentic.New(testProvider(t), agentic.WithBinary(fake.Path()))
+	if err != nil {
+		t.Fatalf("agentic.New: %v", err)
+	}
+
+	_, err = d.Run(t.Context(), agentic.Request{Prompt: "hi", SystemPrompt: strings.Repeat("a", 128*1024)})
+	if !errors.Is(err, agentic.ErrInvalidRequest) {
+		t.Fatalf("error = %v, want ErrInvalidRequest", err)
+	}
+	if want := "limited to 131071"; !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %q, want it to contain %q", err, want)
+	}
+	if fake.Ran() {
+		t.Error("an oversized system prompt still spawned a process")
+	}
+
+	if _, err := d.Run(t.Context(), agentic.Request{Prompt: "hi", SystemPrompt: strings.Repeat("a", 128*1024-1)}); err != nil {
+		t.Errorf("Run with the largest system prompt that fits: %v", err)
+	}
+}
+
+// A server is a command, so the flag that shuts out every source but the caller
+// is on a run that defines none as well.
+func TestEveryRunLoadsOnlyTheMCPServersTheCallerDefines(t *testing.T) {
+	for name, servers := range map[string]map[string]agentic.MCPServer{
+		"none":  nil,
+		"empty": {},
+		"one":   {"files": {Command: "files-mcp"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inv, err := testProvider(t).StreamCommand(agentic.Request{Prompt: "hi", MCPServers: servers})
+			if err != nil {
+				t.Fatalf("StreamCommand: %v", err)
+			}
+			if want := []string{"--setting-sources", "", "--strict-mcp-config"}; !slices.Equal(inv.Args[:3], want) {
+				t.Errorf("argv = %q, want it to open with %q", inv.Args, want)
+			}
+			if got := slices.Contains(inv.Args, "--mcp-config"); got != (len(servers) > 0) {
+				t.Errorf("--mcp-config present = %v for %d servers: %q", got, len(servers), inv.Args)
+			}
+		})
+	}
+}
+
+func TestMCPServersTravelAsOneDocumentWithTheirSecretsInTheEnvironment(t *testing.T) {
+	servers := map[string]agentic.MCPServer{
+		"web": {URL: "https://mcp.example/v1", Headers: map[string]string{"X-Team": "header-two", "Authorization": "Bearer header-one"}},
+		"files": {
+			Command: "files-mcp",
+			Args:    []string{"--root", "/srv", "$HOME", "${HOME}/x"},
+			Env:     map[string]string{"TOKEN": "env-two", "KEY": "env-${HOME}-one"},
+		},
+	}
+
+	// Repeated because map iteration order varies between ranges.
+	for range 20 {
+		inv, err := testProvider(t).StreamCommand(agentic.Request{Prompt: "hi", MCPServers: servers})
+		if err != nil {
+			t.Fatalf("StreamCommand: %v", err)
+		}
+
+		const want = `{"mcpServers":{` +
+			`"files":{"command":"files-mcp","args":["--root","/srv","$HOME","${AGENTIC_MCP_1}"],` +
+			`"env":{"KEY":"${AGENTIC_MCP_2}","TOKEN":"${AGENTIC_MCP_3}"}},` +
+			`"web":{"type":"http","url":"https://mcp.example/v1",` +
+			`"headers":{"Authorization":"${AGENTIC_MCP_4}","X-Team":"${AGENTIC_MCP_5}"}}}}`
+		i := slices.Index(inv.Args, "--mcp-config")
+		if i < 0 || i+1 >= len(inv.Args) || inv.Args[i+1] != want {
+			t.Fatalf("argv = %q, want --mcp-config followed by %s", inv.Args, want)
+		}
+		for name, value := range map[string]string{
+			"AGENTIC_MCP_1": "${HOME}/x",
+			"AGENTIC_MCP_2": "env-${HOME}-one",
+			"AGENTIC_MCP_3": "env-two",
+			"AGENTIC_MCP_4": "Bearer header-one",
+			"AGENTIC_MCP_5": "header-two",
+			// The dialect's own settings survive beside them.
+			"DISABLE_AUTOUPDATER": "1",
+		} {
+			if inv.Env[name] != value {
+				t.Errorf("%s = %q, want %q", name, inv.Env[name], value)
+			}
+		}
+	}
+}
+
+// The variables have to survive both ways the driver builds an environment, or
+// the CLI hands the server the reference itself.
+func TestMCPSecretsReachTheChildInBothCredentialModes(t *testing.T) {
+	for name, creds := range map[string]agentic.Credentials{
+		"ambient":  agentic.Ambient(),
+		"isolated": agentic.Isolated("the-token"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := (&agentictest.Fake{Stdout: string(golden(t, "stream.ndjson"))}).Build(t)
+			d, err := agentic.New(testProvider(t), agentic.WithBinary(fake.Path()), agentic.WithCredentials(creds))
+			if err != nil {
+				t.Fatalf("agentic.New: %v", err)
+			}
+			if _, err := d.Run(t.Context(), agentic.Request{
+				Prompt:     "hi",
+				MCPServers: map[string]agentic.MCPServer{"files": {Command: "files-mcp", Env: map[string]string{"TOKEN": "env-secret"}}},
+			}); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+
+			got := fake.Recorded(t)
+			if got.Env["AGENTIC_MCP_1"] != "env-secret" {
+				t.Errorf("AGENTIC_MCP_1 = %q, want the server's secret", got.Env["AGENTIC_MCP_1"])
+			}
+			if strings.Contains(strings.Join(got.Args, " "), "env-secret") {
+				t.Errorf("the secret is in the argument list: %q", got.Args)
+			}
+		})
+	}
+}
+
+func TestAnMCPServerThatCannotBeExpressedIsRefused(t *testing.T) {
+	const secret = "the-secret"
+	for name, servers := range map[string]map[string]agentic.MCPServer{
+		"neither command nor url": {"s": {}},
+		"both command and url":    {"s": {Command: "c", URL: "https://mcp.example"}},
+		"args with a url":         {"s": {URL: "https://mcp.example", Args: []string{"a"}}},
+		"env with a url":          {"s": {URL: "https://mcp.example", Env: map[string]string{"K": secret}}},
+		"headers with a command":  {"s": {Command: "c", Headers: map[string]string{"K": secret}}},
+		"empty name":              {"": {Command: "c"}},
+		"name with a space":       {"a b": {Command: "c"}},
+		"name with a newline":     {"a\n": {Command: "c"}},
+		"header the CLI expands":  {"s": {URL: "https://mcp.example", Headers: map[string]string{"K": secret + "${HOME}"}}},
+		"one bad among good":      {"good": {Command: "c"}, "s": {}},
+		"too large":               {"s": {Command: "c", Args: []string{strings.Repeat("a", 128*1024)}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inv, err := testProvider(t).StreamCommand(agentic.Request{Prompt: "hi", MCPServers: servers})
+			if !errors.Is(err, agentic.ErrInvalidRequest) {
+				t.Fatalf("error = %v with argv %q, want ErrInvalidRequest", err, inv.Args)
+			}
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("the error carries a secret: %q", err)
+			}
+		})
+	}
+}
+
+// The servers travel as one argv element, so the encoded document has the same
+// cap as any other.
+func TestMCPServersAreRefusedFromTheSizeThatDoesNotFitInOneArgument(t *testing.T) {
+	request := func(n int) agentic.Request {
+		return agentic.Request{Prompt: "hi", MCPServers: map[string]agentic.MCPServer{
+			"s": {Command: "c", Args: []string{strings.Repeat("a", n)}},
+		}}
+	}
+	inv, err := testProvider(t).StreamCommand(request(1))
+	if err != nil {
+		t.Fatalf("StreamCommand: %v", err)
+	}
+	// The bytes of the document around the one-byte argument.
+	overhead := len(inv.Args[slices.Index(inv.Args, "--mcp-config")+1]) - 1
+
+	if _, err := testProvider(t).StreamCommand(request(128*1024 - 1 - overhead)); err != nil {
+		t.Errorf("StreamCommand with the largest definitions that fit: %v", err)
+	}
+	_, err = testProvider(t).StreamCommand(request(128*1024 - overhead))
+	if !errors.Is(err, agentic.ErrInvalidRequest) {
+		t.Fatalf("error = %v, want ErrInvalidRequest", err)
+	}
+	if want := "131072 bytes do not fit in one argument, which is limited to 131071"; !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %q, want it to contain %q", err, want)
+	}
+}
+
 // The CLI updates itself by default, and the pin exists precisely so the
 // envelope schema and flag spelling stay the ones this package was written
 // against.

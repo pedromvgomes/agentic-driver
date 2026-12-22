@@ -194,6 +194,68 @@ type Disallower interface {
 	DisallowArgs(tools []string) ([]string, error)
 }
 
+// SystemPrompter is optional: the provider can add to the CLI's own system
+// prompt for one run.
+//
+// A capability rather than a Request field every provider honours, because a
+// dropped system prompt fails silently: the run answers the prompt, without the
+// instructions it was meant to answer under.
+type SystemPrompter interface {
+	// SystemPromptArgs returns the arguments that append prompt to the system
+	// prompt, or none for an empty prompt.
+	SystemPromptArgs(prompt string) []string
+}
+
+// MCPConfigurer is optional: the provider can be given MCP servers for one run,
+// defined in full by the caller.
+//
+// A capability rather than a Request field every provider honours, because a
+// dropped server fails silently: the run answers without the tools it was given
+// and nothing in the reply says they were missing.
+type MCPConfigurer interface {
+	// MCPArgs returns the arguments that define servers, and the variables of
+	// the child's environment those arguments refer to. A value of Env or
+	// Headers appears in env and never in args, because an argument list is
+	// readable by every process on the machine.
+	//
+	// It returns ErrInvalidRequest for a definition this CLI cannot express.
+	MCPArgs(servers map[string]MCPServer) (args []string, env map[string]string, err error)
+}
+
+// MCPServer defines one MCP server: either a local command spoken to over its
+// standard input and output, or a URL spoken to over streamable HTTP. Exactly
+// one of Command and URL is set.
+//
+// Every string is literal. A `${NAME}` in one reaches the server as those
+// characters, or the request is refused, and never becomes the value of a
+// variable.
+type MCPServer struct {
+	// Command is the executable to start.
+	Command string
+	// Args are the command's arguments. They are visible in the process list,
+	// so a secret belongs in Env.
+	Args []string
+	// Env is added to the command's environment. The values are secrets: they
+	// stay out of the argument list, and are redacted from an error where they
+	// appear literally, JSON-escaped or URL-encoded. Other encodings, such as
+	// base64, are not covered. A form of 8 bytes or more is redacted wherever it
+	// appears. A shorter one is redacted only where it stands as a whole word,
+	// so it can appear in an error when glued to other letters, digits or
+	// underscores, and a short value that is not secret, such as "true", is
+	// blanked too.
+	//
+	// They are not secret from the run itself, nor from the other servers it
+	// starts, which may inherit the CLI's environment.
+	Env map[string]string
+
+	// URL is the server's endpoint. It is visible in the process list, so a
+	// secret belongs in Headers.
+	URL string
+	// Headers are sent with every request to URL. The values are secrets, on
+	// the same terms as Env.
+	Headers map[string]string
+}
+
 // Agent is one entry in a Request's roster.
 //
 // Deliberately two fields. Both are documented by the CLIs this drives; a
@@ -391,6 +453,9 @@ type Descriptor struct {
 type Request struct {
 	// Prompt is the single-shot instruction.
 	Prompt string
+	// SystemPrompt is appended to the CLI's own system prompt, which stays in
+	// force. Empty appends nothing. It requires a SystemPrompter.
+	SystemPrompt string
 	// Model names a model, or is empty for the driver's WithModel default and
 	// then the CLI's own. A provider implementing ModelResolver also accepts a
 	// family alias such as "opus" here.
@@ -432,6 +497,15 @@ type Request struct {
 	// allowlist alone cannot close it off — DisallowedTools is the field that
 	// reaches it.
 	DisallowedTools []string
+	// MCPServers defines the MCP servers the run may use, keyed by a name made
+	// of letters, digits, underscores and hyphens. It requires an
+	// MCPConfigurer.
+	//
+	// These are the only servers a provider implementing MCPConfigurer loads.
+	// One defined in the working directory, in the CLI's settings or on the
+	// account is ignored, because a server is a command the CLI runs and a
+	// checkout under review may not name one.
+	MCPServers map[string]MCPServer
 	// WorkDir is the working directory of the child process, or empty for the
 	// parent's.
 	WorkDir string
@@ -457,10 +531,10 @@ type Request struct {
 type Invocation struct {
 	// Args is the argv after the executable.
 	Args []string
-	// Env is the provider's non-secret environment contribution — the
-	// variables that make the CLI behave like a program being scripted rather
-	// than a TUI being watched. It applies in both credential modes, because
-	// it is dialect, not credentials.
+	// Env is the provider's environment contribution: the variables that make
+	// the CLI behave like a program being scripted rather than a TUI being
+	// watched, and the values of a Request's MCPServers, which are secret. It
+	// applies in both credential modes, because none of it is the credential.
 	Env map[string]string
 	// Stdin is piped to the child's standard input, or is nil to leave it on
 	// the null device. A payload travels here rather than in Args because the
@@ -530,13 +604,19 @@ type Result struct {
 	Blocked *Block
 }
 
-// Usage is the cost of a turn. Zero means the provider did not report it.
+// Usage is what a run consumed. Zero means the provider did not report it.
+//
+// The tokens and the cost do not cover the same work, so one cannot be derived
+// from the other. The token counts are this run's, on its main model.
 type Usage struct {
 	InputTokens         int
 	OutputTokens        int
 	CacheReadTokens     int
 	CacheCreationTokens int
-	// CostUSD is the provider's own figure, not a computed one.
+	// CostUSD is the provider's own figure, not a computed one. It covers the
+	// whole session, including the runs a resumed one continues, and the models
+	// its subagents used. Adding up the CostUSD of successive runs on one
+	// session therefore counts the earlier ones again.
 	CostUSD float64
 }
 

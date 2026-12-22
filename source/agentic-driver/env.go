@@ -35,6 +35,12 @@ func Ambient() Credentials { return Credentials{} }
 // os.Environ(): a variable nobody thought of cannot arrive by accident, because
 // nothing arrives that was not written down. The provider's DenyEnv is applied
 // on top as a backstop, and catches only what a later edit puts back in.
+//
+// WithSSHAgent adds SSH_AUTH_SOCK to the list. The socket lets the child, and
+// anything it runs, authenticate with every key loaded in the agent, to any host
+// that accepts one, for as long as the agent is reachable. The private keys
+// cannot be read through it, but the access is not limited to one repository or
+// host.
 func Isolated(token string) Credentials { return Credentials{isolated: true, token: token} }
 
 // buildEnv assembles the child's environment.
@@ -69,6 +75,9 @@ func (d *Driver) buildEnv(inv Invocation) ([]string, error) {
 		// A program that writes a cache beside its config should write it
 		// inside the directory the caller nominated, not the operator's own.
 		env["HOME"] = d.home
+	}
+	if sock := os.Getenv("SSH_AUTH_SOCK"); d.sshAgent && sock != "" {
+		env["SSH_AUTH_SOCK"] = sock
 	}
 	for k, v := range inv.Env {
 		env[k] = v

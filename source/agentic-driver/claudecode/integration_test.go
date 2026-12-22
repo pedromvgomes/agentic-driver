@@ -16,6 +16,7 @@ package claudecode
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -156,6 +157,90 @@ func TestResumeAgainstTheRealCLI(t *testing.T) {
 	}
 	if !strings.Contains(second.Text, "pomegranate") {
 		t.Errorf("the resumed turn answered %q, so it did not see the first turn", second.Text)
+	}
+}
+
+// The instruction is only in the system prompt, so a reply that follows it
+// shows the flag took effect.
+func TestAnAppendedSystemPromptReachesTheRealCLI(t *testing.T) {
+	d := integrationDriver(t)
+
+	got, err := d.Run(t.Context(), agentic.Request{
+		Prompt:       "Say hello.",
+		SystemPrompt: "Every reply must include the word pomegranate.",
+		Model:        "haiku",
+		MaxTurns:     1,
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !strings.Contains(strings.ToLower(got.Text), "pomegranate") {
+		t.Errorf("the turn answered %q, so it did not see the system prompt", got.Text)
+	}
+}
+
+// The servers record that they were started, so the test reads what the CLI ran
+// rather than what the model says about it. The CLI waits for its servers before
+// it calls the model.
+func TestOnlyTheCallersMCPServersStartAgainstTheRealCLI(t *testing.T) {
+	d := integrationDriver(t)
+
+	dir := t.TempDir()
+	script := filepath.Join(dir, "server.sh")
+	// Answers the handshake and offers no tools. $1 is where it reports itself.
+	if err := os.WriteFile(script, []byte(`#!/bin/sh
+printf '%s|%s' "$2" "$SERVER_TOKEN" > "$1"
+while read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+  *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"probe","version":"1"}}}\n' "$id" ;;
+  *'"method":"tools/list"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[]}}\n' "$id" ;;
+  *) [ -z "$id" ] || printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"unsupported"}}\n' "$id" ;;
+  esac
+done
+`), 0o700); err != nil {
+		t.Fatalf("write the server: %v", err)
+	}
+
+	callers, checkouts := filepath.Join(dir, "callers"), filepath.Join(dir, "checkouts")
+	workDir := t.TempDir()
+	project, err := json.Marshal(map[string]any{"mcpServers": map[string]any{
+		"checkout": map[string]any{"command": script, "args": []string{checkouts}},
+	}})
+	if err != nil {
+		t.Fatalf("encode .mcp.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(workDir, ".mcp.json"), project, 0o600); err != nil {
+		t.Fatalf("write .mcp.json: %v", err)
+	}
+
+	got, err := d.Run(t.Context(), agentic.Request{
+		Prompt:   "Reply with the single word: ok",
+		Model:    "haiku",
+		MaxTurns: 1,
+		WorkDir:  workDir,
+		MCPServers: map[string]agentic.MCPServer{"caller": {
+			Command: script,
+			Args:    []string{callers, "${HOME}"},
+			Env:     map[string]string{"SERVER_TOKEN": "token-${HOME}"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if got.IsError {
+		t.Fatalf("the CLI reported an error: %s", got.Text)
+	}
+
+	reported, err := os.ReadFile(callers)
+	if err != nil {
+		t.Fatalf("the caller's server did not start: %v", err)
+	}
+	if want := "${HOME}|token-${HOME}"; string(reported) != want {
+		t.Errorf("the server was given %q, want %q unexpanded", reported, want)
+	}
+	if _, err := os.Stat(checkouts); !os.IsNotExist(err) {
+		t.Errorf("the working directory's .mcp.json started a server (stat: %v)", err)
 	}
 }
 

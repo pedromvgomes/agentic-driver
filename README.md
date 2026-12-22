@@ -191,6 +191,137 @@ without the shape it asked for, and the shape is what this outcome reports.
 `Result` carries a `json.RawMessage` and so is not comparable with `==`; compare
 with `reflect.DeepEqual`.
 
+## Asking the person running your program
+
+A session asks by answering in your schema, and you answer by resuming it
+([ADR 0011](docs/adr/0011-asking-is-a-schema-and-a-resume.md)). The library
+models no question or plan: give the instruction as `SystemPrompt`, set
+`Schema`, read `Structured`, and run again with `SessionID` set and the answer
+as the prompt. The process ends at every question, so nothing is kept waiting.
+
+Both capabilities the loop needs beyond a schema are optional, so check them
+before the first run. Without this, a provider that cannot resume is found out
+only after a question has been asked and paid for.
+
+```go
+if _, ok := driver.Provider().(agentic.Resumer); !ok {
+    return agentic.ErrResumeUnsupported
+}
+if _, ok := driver.Provider().(agentic.SystemPrompter); !ok {
+    return agentic.ErrSystemPromptUnsupported
+}
+
+req := agentic.Request{
+    SystemPrompt: `You are run by a program. You ask the user only by ending your turn with the
+structured output, one question per turn. Never end your turn while an agent you
+started is still running.`,
+    Schema: json.RawMessage(`{
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+            "status": {"type": "string", "enum": ["question", "plan", "done"]},
+            "question": {"type": "string"},
+            "plan": {"type": "string"}
+        },
+        "if": {"properties": {"status": {"const": "question"}}},
+        "then": {"required": ["question"]},
+        "else": {
+            "if": {"properties": {"status": {"const": "plan"}}},
+            "then": {"required": ["plan"]}
+        }
+    }`),
+    Prompt:  task,
+    Timeout: 30 * time.Minute,
+}
+
+for {
+    result, err := driver.Run(ctx, req)
+    if err != nil {
+        return err
+    }
+    if result.IsError {
+        return fmt.Errorf("the run reported a failure: %s", result.Text)
+    }
+
+    var turn struct{ Status, Question, Plan string }
+    if err := json.Unmarshal(result.Structured, &turn); err != nil {
+        return err
+    }
+    if turn.Status == "done" {
+        return nil
+    }
+
+    // answer is yours: show the question or the plan, return what the person said.
+    req.Prompt, err = answer(turn.Status, turn.Question, turn.Plan)
+    if err != nil {
+        return err
+    }
+    req.SessionID = result.SessionID
+}
+```
+
+- A resumed run is a new process. Pass the same `SystemPrompt`, `Schema`,
+  `MCPServers` and `PermissionMode` on every run, and keep the same
+  configuration directory and `HOME`, where the CLI stores the session.
+- Resume a session once at a time.
+- A run is bounded at five minutes unless `Request.Timeout` or
+  `agentic.WithTimeout` says otherwise. A turn that does real work needs more.
+- `Usage.CostUSD` is the session's total so far, so do not add it up across
+  runs. The token counts are the run's own.
+- Tell the session not to end a turn while an agent it started is running,
+  because there is no waiting between turns. It is an instruction to a model,
+  not a guarantee.
+- The API refuses a schema with a top-level `allOf`, `oneOf` or `anyOf`, and the
+  run comes back with `IsError` set. `if`/`then`/`else` works.
+- `SystemPrompt` is appended to the CLI's own system prompt, which stays in
+  force. It travels in the argument list, so the process list shows it, and one
+  of 128 KiB or more is `ErrInvalidRequest`.
+
+## MCP servers
+
+`Request.MCPServers` defines the MCP servers a run may use. It requires an
+`MCPConfigurer`; any other provider refuses it with `ErrMCPUnsupported`.
+
+```go
+result, err := driver.Run(ctx, agentic.Request{
+    Prompt: "What is left to do on the login work?",
+    MCPServers: map[string]agentic.MCPServer{
+        "tracker": {
+            URL:     "https://tracker.example.com/mcp",
+            Headers: map[string]string{"Authorization": "Bearer " + trackerToken},
+        },
+        "files": {
+            Command: "mcp-files",
+            Args:    []string{"--root", "docs"},
+            Env:     map[string]string{"FILES_KEY": filesKey},
+        },
+    },
+    AllowedTools: []string{"mcp__tracker__search", "mcp__files__read"},
+})
+```
+
+Each server has exactly one of `Command` (spoken to over stdio) and `URL`
+(streamable HTTP), under a name made of letters, digits, underscores and
+hyphens. Its tools are named `mcp__<server>__<tool>` in `AllowedTools`.
+
+A claudecode run loads these servers and no others: not the account's claude.ai
+connectors, not the servers in its settings, and not the working directory's
+`.mcp.json`, even when `MCPServers` is empty
+([ADR 0012](docs/adr/0012-mcp-servers-come-from-the-caller.md)).
+
+Every value is literal: `${NAME}` is never replaced with a variable's value. A
+header value containing `${` cannot be delivered as written and is refused with
+`ErrInvalidRequest`.
+
+`Env` and `Headers` values are secrets: they stay out of the argument list, and
+are redacted from the stderr an error quotes where they appear literally,
+JSON-escaped or URL-encoded. Other encodings, such as base64, are not covered. A
+form of 8 bytes or more is redacted wherever it appears. A shorter one is
+redacted only where it stands as a whole word, so it can appear in an error when
+glued to other letters, digits or underscores, and a short value that is not
+secret, such as `true`, is blanked too. They are not secret from the session, which can read them, nor from the other servers it
+starts. `Args` and `URL` are visible in the process list.
+
 ## Credential modes
 
 Two, chosen by the caller:
@@ -209,6 +340,15 @@ driver, err := agentic.New(provider,
     agentic.WithCredentials(agentic.Isolated(token)),
     agentic.WithHome(configDir))
 ```
+
+An isolated child has no SSH agent unless the driver is built with
+`agentic.WithSSHAgent()`, which passes the parent's `SSH_AUTH_SOCK` through when
+there is one. The socket lets the run, and anything it runs, authenticate with
+every key loaded in the agent, to any host that accepts one. An ambient child
+inherits it regardless.
+
+A run that signs commits therefore needs Ambient, or `WithSSHAgent` plus git's
+signing settings in the run's `HOME`, the directory given to `WithHome`.
 
 Either provider can also be pointed at its own configuration directory, so a run
 does not read or mutate the profile of the human at the machine:
@@ -302,8 +442,9 @@ profile it cannot see.
 `DetectableBlocks` and `MaxConcurrentRuns` exist because those two capabilities
 are worth asking about often enough to earn a convenience accessor; most are
 not. `Driver.Provider()` returns the underlying `Provider` for any of the
-rest — `Permitter`, `AgentDefiner`, `Resumer`, `TurnLimiter`, `Disallower`, or
-one not yet invented — so a caller can type-assert it directly, without
+rest — `Permitter`, `AgentDefiner`, `Resumer`, `TurnLimiter`, `Disallower`,
+`SchemaConstrainer`, `SystemPrompter`, `MCPConfigurer`, or one not yet
+invented — so a caller can type-assert it directly, without
 holding on to its own reference to the concrete provider passed to
 `agentic.New` or submitting a `Request` just to read the refusal back:
 
@@ -355,7 +496,8 @@ Early. The API is not stable. `claudecode` is complete. `codex` drives
 single-turn runs: `StreamCommand`, the decoder, `PermissionArgs`, `SchemaArgs`,
 `AuthEnv` and `DenyEnv` are written against captured output from the real CLI,
 at the version `codex.New` pins. It declares no `TurnLimiter` (codex has no turn
-bound), no `AgentDefiner`, no `Installer` and no `Disallower` (codex's nearest
+bound), no `Resumer`, no `SystemPrompter`, no `MCPConfigurer`, no
+`AgentDefiner`, no `Installer` and no `Disallower` (codex's nearest
 analogue, `features.multi_agent`, is a single switch over five tools at once,
 not a per-tool control), and its `PermissionArgs` refuses `AllowedTools`
 outright — codex has no per-tool allowlist, and accepting one could only mean

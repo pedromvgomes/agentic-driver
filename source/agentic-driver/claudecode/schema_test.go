@@ -232,3 +232,63 @@ func TestAnUnconstrainedRunHasNoStructuredAnswer(t *testing.T) {
 		t.Error("IsError = true, want an unconstrained run to keep the CLI's own verdict")
 	}
 }
+
+// The empty line a process can end on carries no payload. Reading the verdict
+// off it reports a run that answered as an unmet constraint, and reading it off
+// the first line reports a question the run went on to settle.
+func TestTheLastPayloadOfSeveralResultLinesIsTheAnswer(t *testing.T) {
+	_, decoder := events(t, testProvider(t), golden(t, "multi-result.ndjson"),
+		agentic.Request{Prompt: "hi", Schema: schema})
+	result, complete := decoder.Result()
+	if !complete {
+		t.Fatal("the stream folded to no result")
+	}
+	if result.IsError {
+		t.Error("IsError = true on a run that answered in the shape")
+	}
+
+	var answer struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(result.Structured, &answer); err != nil {
+		t.Fatalf("Structured is not a document: %v (%s)", err, result.Structured)
+	}
+	if answer.Status != "plan" {
+		t.Errorf("status = %q, want the second line's plan", answer.Status)
+	}
+}
+
+// What a constrained run answers is the payload, so prose after one is not a
+// newer answer, and a payload after prose or an error is.
+func TestAPayloadOutranksProseUnderASchema(t *testing.T) {
+	payload := `{"type":"result","result":"in shape","structured_output":{"answer":"yes"}}`
+
+	for name, lines := range map[string][]string{
+		"prose after":        {payload, `{"type":"result","result":"prose"}`},
+		"null payload after": {payload, `{"type":"result","result":"prose","structured_output":null}`},
+		"prose before":       {`{"type":"result","result":"prose"}`, payload},
+		"error before":       {`{"type":"result","is_error":true,"result":"failed"}`, payload},
+	} {
+		t.Run(name, func(t *testing.T) {
+			result := foldLines(t, agentic.Request{Prompt: "hi", Schema: schema}, lines...)
+			if result.IsError || result.Text != "in shape" || string(result.Structured) != `{"answer":"yes"}` {
+				t.Errorf("result = %+v, want the line that carries the payload", result)
+			}
+		})
+	}
+}
+
+// The correction judges the chosen line only. Applied to each line as it
+// arrives, it marks the closing empty line as an error, which then replaces the
+// agent's account of why it could not answer.
+func TestAnUnmetConstraintKeepsTheAccountOfWhy(t *testing.T) {
+	result := foldLines(t, agentic.Request{Prompt: "hi", Schema: schema},
+		`{"type":"result","result":"cannot fit the shape"}`,
+		`{"type":"result","result":""}`)
+	if !result.IsError || result.Structured != nil {
+		t.Errorf("IsError = %v, Structured = %s, want an unmet constraint", result.IsError, result.Structured)
+	}
+	if result.Text != "cannot fit the shape" {
+		t.Errorf("Text = %q, want the agent's account", result.Text)
+	}
+}

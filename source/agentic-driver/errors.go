@@ -43,6 +43,16 @@ var (
 	// was asked for, never less.
 	ErrDisallowUnsupported = errors.New("provider does not support disallowing tools")
 
+	// ErrSystemPromptUnsupported means Request.SystemPrompt was set on a
+	// provider that does not implement SystemPrompter. Dropping it leaves a run
+	// that answers without the instructions it was meant to answer under.
+	ErrSystemPromptUnsupported = errors.New("provider does not support appending a system prompt")
+
+	// ErrMCPUnsupported means Request.MCPServers was set on a provider that does
+	// not implement MCPConfigurer. Dropping the servers leaves a run that
+	// answers without the tools it was given, and says so nowhere.
+	ErrMCPUnsupported = errors.New("provider does not support defining MCP servers")
+
 	// ErrTurnLimitUnsupported means Request.MaxTurns was set on a provider that
 	// does not implement TurnLimiter. Dropping the bound leaves the loop to run
 	// as long as the CLI's own default allows, while the caller believes a cap

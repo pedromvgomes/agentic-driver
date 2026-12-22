@@ -135,6 +135,36 @@ func TestAnIsolatedChildGetsTheNominatedHome(t *testing.T) {
 	}
 }
 
+// The agent socket signs with every key the operator has loaded, so it reaches
+// an isolated child only when the caller asks for it.
+func TestAnIsolatedChildGetsTheSSHAgentOnlyWhenAskedFor(t *testing.T) {
+	for name, tc := range map[string]struct {
+		parent string
+		opts   []agentic.Option
+		want   string
+	}{
+		"not asked for":   {parent: "/tmp/agent.sock"},
+		"asked for":       {parent: "/tmp/agent.sock", opts: []agentic.Option{agentic.WithSSHAgent()}, want: "/tmp/agent.sock"},
+		"no parent agent": {opts: []agentic.Option{agentic.WithSSHAgent()}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("SSH_AUTH_SOCK", tc.parent)
+
+			fake := (&agentictest.Fake{Stdout: okEnvelope}).Build(t)
+			d := isolatedDriver(t, fake, "the-token", tc.opts...)
+
+			if _, err := d.Run(t.Context(), agentic.Request{Prompt: "hi"}); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+
+			got, present := fake.Recorded(t).Env["SSH_AUTH_SOCK"]
+			if got != tc.want || present != (tc.want != "") {
+				t.Errorf("SSH_AUTH_SOCK = %q (present %t), want %q", got, present, tc.want)
+			}
+		})
+	}
+}
+
 // Ambient means "use whatever the CLI is already authenticated with". Applying
 // the deny list here would break the mode: a developer pointing the CLI at a
 // proxy is using it as intended.

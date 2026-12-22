@@ -489,6 +489,112 @@ func TestDisallowedToolsAreRefusedByAProviderThatCannotApplyThem(t *testing.T) {
 	}
 }
 
+// A dropped system prompt leaves a run answering without its instructions.
+func TestASystemPromptIsRefusedByAProviderThatCannotApplyIt(t *testing.T) {
+	fake := (&agentictest.Fake{Stdout: okEnvelope}).Build(t)
+	d := driver(t, &stub{}, fake)
+
+	_, err := d.Run(t.Context(), agentic.Request{Prompt: "hi", SystemPrompt: "be terse"})
+	if !errors.Is(err, agentic.ErrSystemPromptUnsupported) {
+		t.Fatalf("error = %v, want ErrSystemPromptUnsupported", err)
+	}
+	if fake.Ran() {
+		t.Error("a system prompt the provider cannot apply still spawned a process")
+	}
+}
+
+// A dropped server leaves a run answering without the tools it was given.
+func TestMCPServersAreRefusedByAProviderThatCannotDefineThem(t *testing.T) {
+	fake := (&agentictest.Fake{Stdout: okEnvelope}).Build(t)
+	d := driver(t, &stub{}, fake)
+
+	_, err := d.Run(t.Context(), agentic.Request{
+		Prompt:     "hi",
+		MCPServers: map[string]agentic.MCPServer{"files": {Command: "files-mcp"}},
+	})
+	if !errors.Is(err, agentic.ErrMCPUnsupported) {
+		t.Fatalf("error = %v, want ErrMCPUnsupported", err)
+	}
+	if fake.Ran() {
+		t.Error("a server the provider cannot define still spawned a process")
+	}
+}
+
+// configuringMCP is a stub that accepts MCP servers.
+type configuringMCP struct{ stub }
+
+func (*configuringMCP) MCPArgs(map[string]agentic.MCPServer) ([]string, map[string]string, error) {
+	return nil, nil, nil
+}
+
+// A server that fails to start is reported on stderr, which can quote the values
+// it was given.
+func TestMCPSecretsAreRedactedFromStderr(t *testing.T) {
+	const env, longer, header = "hunter2-env", "hunter2-env-longer", "Token hunter2-header"
+
+	fake := (&agentictest.Fake{
+		Stdout:   "not json",
+		Stderr:   "server failed with " + env + ", " + longer + " and " + header,
+		ExitCode: 1,
+	}).Build(t)
+	d := driver(t, &configuringMCP{}, fake)
+
+	_, err := d.Run(t.Context(), agentic.Request{Prompt: "hi", MCPServers: map[string]agentic.MCPServer{
+		"files": {Command: "files-mcp", Env: map[string]string{"A": env, "B": longer}},
+		"web":   {URL: "https://mcp.example", Headers: map[string]string{"X-Token": header}},
+	}})
+	if err == nil {
+		t.Fatal("Run accepted unparseable output")
+	}
+	if want := "server failed with [REDACTED], [REDACTED] and [REDACTED]"; !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %q, want it to contain %q", err, want)
+	}
+}
+
+// A server can log a value inside JSON or a URL.
+func TestEncodedMCPSecretsAreRedactedFromStderr(t *testing.T) {
+	const header = `p@ss"word/2024xyz`
+
+	fake := (&agentictest.Fake{
+		Stdout:   "not json",
+		Stderr:   `sent {"token":"p@ss\"word/2024xyz"} to ?q=p%40ss%22word%2F2024xyz and /p@ss%22word%2F2024xyz`,
+		ExitCode: 1,
+	}).Build(t)
+	d := driver(t, &configuringMCP{}, fake)
+
+	_, err := d.Run(t.Context(), agentic.Request{Prompt: "hi", MCPServers: map[string]agentic.MCPServer{
+		"web": {URL: "https://mcp.example", Headers: map[string]string{"X-Token": header}},
+	}})
+	if err == nil {
+		t.Fatal("Run accepted unparseable output")
+	}
+	if want := `sent {"token":"[REDACTED]"} to ?q=[REDACTED] and /[REDACTED]`; !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %q, want it to contain %q", err, want)
+	}
+}
+
+// A value under 8 bytes is removed as a whole word only, and never before a
+// longer secret that contains it has been removed whole.
+func TestShortMCPSecretsAreRedactedAsWholeWords(t *testing.T) {
+	fake := (&agentictest.Fake{
+		Stdout:   "not json",
+		Stderr:   "auth failed for pin 483920; id x483920 483920_a; key the 483920 word; 483920",
+		ExitCode: 1,
+	}).Build(t)
+	d := driver(t, &configuringMCP{}, fake)
+
+	_, err := d.Run(t.Context(), agentic.Request{Prompt: "hi", MCPServers: map[string]agentic.MCPServer{
+		"files": {Command: "files-mcp", Env: map[string]string{"PIN": "483920", "PHRASE": "the 483920 word", "EMPTY": ""}},
+	}})
+	if err == nil {
+		t.Fatal("Run accepted unparseable output")
+	}
+	want := "auth failed for pin [REDACTED]; id x483920 483920_a; key [REDACTED]; [REDACTED]"
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %q, want it to contain %q", err, want)
+	}
+}
+
 // An empty roster is the absence of a request, not a request a provider has to
 // be able to honour — refusing it would make the field unusable to any caller
 // that builds one conditionally.
@@ -501,6 +607,7 @@ func TestAnEmptyRosterAsksNothingOfTheProvider(t *testing.T) {
 		Agents:          map[string]agentic.Agent{},
 		AllowedTools:    []string{},
 		DisallowedTools: []string{},
+		MCPServers:      map[string]agentic.MCPServer{},
 	}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
