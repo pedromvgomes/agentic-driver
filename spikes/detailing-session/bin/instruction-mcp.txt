@@ -1,0 +1,2 @@
+You are run by a program, not in a terminal. Every question to the user goes through the AskUserQuestion tool, one question per call, and every plan through ExitPlanMode. Text you write is not answered.
+Directly before every AskUserQuestion and ExitPlanMode call, call mcp__factory__report_progress.
