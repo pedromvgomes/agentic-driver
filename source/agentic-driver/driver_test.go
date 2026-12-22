@@ -578,13 +578,13 @@ func TestEncodedMCPSecretsAreRedactedFromStderr(t *testing.T) {
 func TestShortMCPSecretsAreRedactedAsWholeWords(t *testing.T) {
 	fake := (&agentictest.Fake{
 		Stdout:   "not json",
-		Stderr:   "auth failed for pin 483920; id x483920 483920_a; key abc-483920-xyz; 483920",
+		Stderr:   "auth failed for pin 483920; id x483920 483920_a; key the 483920 word; 483920",
 		ExitCode: 1,
 	}).Build(t)
 	d := driver(t, &configuringMCP{}, fake)
 
 	_, err := d.Run(t.Context(), agentic.Request{Prompt: "hi", MCPServers: map[string]agentic.MCPServer{
-		"files": {Command: "files-mcp", Env: map[string]string{"PIN": "483920", "KEY": "abc-483920-xyz", "EMPTY": ""}},
+		"files": {Command: "files-mcp", Env: map[string]string{"PIN": "483920", "PHRASE": "the 483920 word", "EMPTY": ""}},
 	}})
 	if err == nil {
 		t.Fatal("Run accepted unparseable output")

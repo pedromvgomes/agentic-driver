@@ -148,6 +148,9 @@ func TestASystemPromptTooLargeForOneArgumentIsRefusedBeforeSpawning(t *testing.T
 	if !errors.Is(err, agentic.ErrInvalidRequest) {
 		t.Fatalf("error = %v, want ErrInvalidRequest", err)
 	}
+	if want := "limited to 131071"; !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %q, want it to contain %q", err, want)
+	}
 	if fake.Ran() {
 		t.Error("an oversized system prompt still spawned a process")
 	}
@@ -277,6 +280,33 @@ func TestAnMCPServerThatCannotBeExpressedIsRefused(t *testing.T) {
 				t.Errorf("the error carries a secret: %q", err)
 			}
 		})
+	}
+}
+
+// The servers travel as one argv element, so the encoded document has the same
+// cap as any other.
+func TestMCPServersAreRefusedFromTheSizeThatDoesNotFitInOneArgument(t *testing.T) {
+	request := func(n int) agentic.Request {
+		return agentic.Request{Prompt: "hi", MCPServers: map[string]agentic.MCPServer{
+			"s": {Command: "c", Args: []string{strings.Repeat("a", n)}},
+		}}
+	}
+	inv, err := testProvider(t).StreamCommand(request(1))
+	if err != nil {
+		t.Fatalf("StreamCommand: %v", err)
+	}
+	// The bytes of the document around the one-byte argument.
+	overhead := len(inv.Args[slices.Index(inv.Args, "--mcp-config")+1]) - 1
+
+	if _, err := testProvider(t).StreamCommand(request(128*1024 - 1 - overhead)); err != nil {
+		t.Errorf("StreamCommand with the largest definitions that fit: %v", err)
+	}
+	_, err = testProvider(t).StreamCommand(request(128*1024 - overhead))
+	if !errors.Is(err, agentic.ErrInvalidRequest) {
+		t.Fatalf("error = %v, want ErrInvalidRequest", err)
+	}
+	if want := "131072 bytes do not fit in one argument, which is limited to 131071"; !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %q, want it to contain %q", err, want)
 	}
 }
 
