@@ -42,6 +42,12 @@ a schema is asking by setting one, not by setting a non-empty one: an empty sche
 question about shape that nobody managed to phrase, not the absence of the question.
 _Avoid_: format, output format (the latter is a CLI flag about the transcript, not the answer).
 
+**Saved session**:
+One copy of a session that has ended its turn: what the **Provider**'s CLI needs to continue it,
+as opaque bytes, restorable on another machine. It never holds the working copy or the
+**Driver**'s credential, though a session's record holds whatever the session read.
+_Avoid_: snapshot, checkpoint (both suggest the working copy is in it), export.
+
 ### Outcomes
 
 **Verdict**:
