@@ -1,0 +1,8 @@
+version: 1
+releases:
+  - path: source/agentic-driver
+    module: go.pedromvgomes.dev/agentic-driver
+    version: v0.11.0
+    level: 0
+    tree: a5a1f40d65f86d3e167ad3fa131885240e618762
+    reason: changed
