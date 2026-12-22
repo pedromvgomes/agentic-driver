@@ -277,6 +277,65 @@ for {
   force. It travels in the argument list, so the process list shows it, and one
   of 128 KiB or more is `ErrInvalidRequest`.
 
+## Saving a session
+
+A session can be copied into a stream and put back, on another machine if need
+be. Only the provider reads the stream's format
+([ADR 0013](docs/adr/0013-a-saved-session-is-a-stream-the-provider-owns.md)).
+It requires a `SessionSaver`; with any other provider both calls answer
+`ErrSaveUnsupported`, which is what `claudecode` and `codex` answer.
+
+```go
+f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+if err != nil {
+    return err
+}
+_, err = driver.SaveSession(ctx, result.SessionID, workDir, f)
+if err := errors.Join(err, f.Close()); err != nil {
+    os.Remove(path) // a failed save leaves nothing worth keeping
+    return err
+}
+```
+
+To continue it, restore the copy and resume:
+
+```go
+f, err := os.Open(path)
+if err != nil {
+    return err
+}
+defer f.Close()
+
+saved, err := driver.RestoreSession(ctx, workDir, f)
+if err != nil {
+    return err
+}
+result, err := driver.Run(ctx, agentic.Request{
+    SessionID: saved.SessionID,
+    WorkDir:   workDir,
+    Prompt:    "Carry on.",
+})
+```
+
+- Save only a session whose run has ended.
+- The working copy is yours to keep, uncommitted changes included, and has to be
+  at the same path at restore.
+- A copy is as sensitive as the session, whose record holds whatever it read.
+- After a failed save, discard whatever reached the writer.
+- A successful restore replaces whatever is there for that session id. One that
+  fails while writing may leave part of a session, and restoring again replaces
+  it.
+- `SavedSession.CLIVersion` is the CLI version that saved, or empty when
+  unknown. It is not checked at restore.
+
+| error | meaning |
+| --- | --- |
+| `ErrSaveUnsupported` | the provider cannot save or restore |
+| `ErrInvalidRequest` | the session id to save is not a plain name |
+| `ErrSessionNotFound` | there is nothing to save under the session id |
+| `ErrSessionCopy` | the stream is damaged, incomplete or another provider's |
+| `ErrWorkDirMismatch` | the working copy is missing, or is at another path than the one saved |
+
 ## MCP servers
 
 `Request.MCPServers` defines the MCP servers a run may use. It requires an
@@ -443,8 +502,8 @@ profile it cannot see.
 are worth asking about often enough to earn a convenience accessor; most are
 not. `Driver.Provider()` returns the underlying `Provider` for any of the
 rest — `Permitter`, `AgentDefiner`, `Resumer`, `TurnLimiter`, `Disallower`,
-`SchemaConstrainer`, `SystemPrompter`, `MCPConfigurer`, or one not yet
-invented — so a caller can type-assert it directly, without
+`SchemaConstrainer`, `SystemPrompter`, `MCPConfigurer`, `SessionSaver`, or one
+not yet invented — so a caller can type-assert it directly, without
 holding on to its own reference to the concrete provider passed to
 `agentic.New` or submitting a `Request` just to read the refusal back:
 
@@ -465,8 +524,20 @@ Three layers, and only the third costs money:
 2. **A fake binary** — `agentictest` builds a scripted stand-in that records its
    own argv, environment and working directory. Timeouts, cancellation, exit
    codes, process-group kill and credential isolation are all deterministic.
+   `agentictest.NewStandIn` is a scripted provider for testing your own code
+   (unix only).
 3. **`go test -tags integration ./...`** — drives the real CLIs. Excluded from
    the default suite and from CI, and run by hand.
+
+The `NewStandIn` provider answers runs with the replies you give it, in order,
+and keeps its sessions under a directory you name. It accepts every `Request` field
+`claudecode` accepts, and it saves and restores. Stand-ins with separate stores
+share no session, so a session moves between them only through a saved copy.
+
+```go
+standIn := agentictest.NewStandIn(t, t.TempDir(), agentictest.Reply{Text: "done"})
+driver, err := agentic.New(standIn)
+```
 
 ## Releasing
 
@@ -492,17 +563,17 @@ their notes in `docs/releases/`.
 
 ## Status
 
-Early. The API is not stable. `claudecode` is complete. `codex` drives
-single-turn runs: `StreamCommand`, the decoder, `PermissionArgs`, `SchemaArgs`,
-`AuthEnv` and `DenyEnv` are written against captured output from the real CLI,
-at the version `codex.New` pins. It declares no `TurnLimiter` (codex has no turn
-bound), no `Resumer`, no `SystemPrompter`, no `MCPConfigurer`, no
-`AgentDefiner`, no `Installer` and no `Disallower` (codex's nearest
-analogue, `features.multi_agent`, is a single switch over five tools at once,
-not a per-tool control), and its `PermissionArgs` refuses `AllowedTools`
-outright — codex has no per-tool allowlist, and accepting one could only mean
-discarding it. `codex.New` vendors on darwin and linux;
-Windows uses `codex.NewOnPath`.
+Early. The API is not stable. `claudecode` is complete apart from saving
+sessions: it declares no `SessionSaver`. `codex` drives single-turn runs:
+`StreamCommand`, the decoder, `PermissionArgs`, `SchemaArgs`, `AuthEnv` and
+`DenyEnv` are written against captured output from the real CLI, at the version
+`codex.New` pins. It declares no `TurnLimiter` (codex has no turn bound), no
+`Resumer`, no `SessionSaver`, no `SystemPrompter`, no `MCPConfigurer`, no
+`AgentDefiner`, no `Installer` and no `Disallower` (codex's nearest analogue,
+`features.multi_agent`, is a single switch over five tools at once, not a
+per-tool control), and its `PermissionArgs` refuses `AllowedTools` outright —
+codex has no per-tool allowlist, and accepting one could only mean discarding
+it. `codex.New` vendors on darwin and linux; Windows uses `codex.NewOnPath`.
 
 ## License
 
