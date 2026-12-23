@@ -264,6 +264,9 @@ for {
   `MCPServers` and `PermissionMode` on every run, and keep the same
   configuration directory and `HOME`, where the CLI stores the session.
 - Resume a session once at a time.
+- A resume that finds no usable transcript for this working directory is
+  `ErrSessionNotFound`, from `Run` and `Stream` alike. An empty or truncated
+  transcript and a session kept under another working directory both count.
 - A run is bounded at five minutes unless `Request.Timeout` or
   `agentic.WithTimeout` says otherwise. A turn that does real work needs more.
 - `Usage.CostUSD` is the session's total so far, so do not add it up across
@@ -282,8 +285,9 @@ for {
 A session can be copied into a stream and put back, on another machine if need
 be. Only the provider reads the stream's format
 ([ADR 0013](docs/adr/0013-a-saved-session-is-a-stream-the-provider-owns.md)).
-It requires a `SessionSaver`; with any other provider both calls answer
-`ErrSaveUnsupported`, which is what `claudecode` and `codex` answer.
+It requires a `SessionSaver`, which `claudecode` implements on every platform but
+Windows. There, and with a provider that is not a `SessionSaver` such as `codex`,
+both calls answer `ErrSaveUnsupported`.
 
 ```go
 f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
@@ -320,17 +324,24 @@ result, err := driver.Run(ctx, agentic.Request{
 - Save only a session whose run has ended.
 - The working copy is yours to keep, uncommitted changes included, and has to be
   at the same path at restore.
+- With `claudecode`, use the same configuration directory path on both machines.
+  The transcript names saved large outputs by absolute path inside it, so under
+  another path they cannot be re-read.
+- `claudecode` cannot save a session whose working directory path holds
+  decomposed Unicode characters, and answers `ErrSessionNotFound`: the CLI
+  composes the path (NFC) before naming the project folder.
 - A copy is as sensitive as the session, whose record holds whatever it read.
 - After a failed save, discard whatever reached the writer.
 - A successful restore replaces whatever is there for that session id. One that
   fails while writing may leave part of a session, and restoring again replaces
   it.
 - `SavedSession.CLIVersion` is the CLI version that saved, or empty when
-  unknown. It is not checked at restore.
+  unknown. It is not checked at restore. A `claudecode.NewOnPath` provider asks
+  the `claude` on `PATH` for it, ignoring `WithBinary`.
 
 | error | meaning |
 | --- | --- |
-| `ErrSaveUnsupported` | the provider cannot save or restore |
+| `ErrSaveUnsupported` | the provider cannot save or restore on this platform |
 | `ErrInvalidRequest` | the session id to save is not a plain name |
 | `ErrSessionNotFound` | there is nothing to save under the session id |
 | `ErrSessionCopy` | the stream is damaged, incomplete or another provider's |
@@ -563,8 +574,8 @@ their notes in `docs/releases/`.
 
 ## Status
 
-Early. The API is not stable. `claudecode` is complete apart from saving
-sessions: it declares no `SessionSaver`. `codex` drives single-turn runs:
+Early. The API is not stable. `claudecode` implements every optional
+capability interface it can. `codex` drives single-turn runs:
 `StreamCommand`, the decoder, `PermissionArgs`, `SchemaArgs`, `AuthEnv` and
 `DenyEnv` are written against captured output from the real CLI, at the version
 `codex.New` pins. It declares no `TurnLimiter` (codex has no turn bound), no
