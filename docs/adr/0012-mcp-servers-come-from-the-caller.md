@@ -18,3 +18,6 @@ definition in full, because an MCP server is a command the CLI runs with the ses
 A caller that relied on a connector loses it. A server's environment and header values are secrets, so
 they never travel in the argument list: the dialect puts each in a variable of the child's environment and
 the definition carries only the reference. Values are therefore literal, and visible to the session itself.
+
+This holds for **Isolated** runs. An **Ambient** run loads what the CLI loads
+([ADR 0014](0014-an-ambient-run-is-the-cli-as-a-terminal-runs-it.md)).

@@ -54,6 +54,16 @@ neither an **Outage** nor a **Verdict**: the CLI ran and was understood, but no 
 there is no **Result**.
 _Avoid_: expired session, invalid session.
 
+**Ambient**:
+A run that uses the machine as it finds it: its environment, its login and its configuration. It
+behaves as the CLI does when a person runs it in a terminal in the same directory. It is the
+default. What it finds there is the caller's responsibility.
+
+**Isolated**:
+A run that gets an environment built for it, the token the caller gave and what the request
+names, and reads no configuration of the machine, the user or the repository.
+_Avoid_: sandboxed (a sandbox restricts what the agent may do, not what it loads).
+
 ### Outcomes
 
 **Verdict**:
