@@ -135,6 +135,24 @@ func TestTheSessionWorkDirResolvesAsARunsDoes(t *testing.T) {
 	}
 }
 
+func TestTheSessionBinaryIsTheOneARunStarts(t *testing.T) {
+	p := &savingStub{}
+	d := newSessionDriver(t, p, agentic.WithBinary("/pinned/agent"))
+
+	if _, err := d.SaveSession(t.Context(), "abc", "", io.Discard); err != nil {
+		t.Fatalf("SaveSession: %v", err)
+	}
+	if p.at.Binary != "/pinned/agent" {
+		t.Errorf("save got binary %q", p.at.Binary)
+	}
+	if _, err := d.RestoreSession(t.Context(), "", strings.NewReader("")); err != nil {
+		t.Fatalf("RestoreSession: %v", err)
+	}
+	if p.at.Binary != "/pinned/agent" {
+		t.Errorf("restore got binary %q", p.at.Binary)
+	}
+}
+
 func TestAMissingWorkingCopyIsAMismatch(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(file, nil, 0o600); err != nil {

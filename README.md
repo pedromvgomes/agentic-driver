@@ -337,7 +337,7 @@ result, err := driver.Run(ctx, agentic.Request{
   it.
 - `SavedSession.CLIVersion` is the CLI version that saved, or empty when
   unknown. It is not checked at restore. A `claudecode.NewOnPath` provider asks
-  the `claude` on `PATH` for it, ignoring `WithBinary`.
+  the binary the driver runs for it.
 
 | error | meaning |
 | --- | --- |

@@ -531,15 +531,23 @@ func TestAProviderOnPathReportsTheVersionItsCLIPrints(t *testing.T) {
 		"answers":        {`[ "$*" = --version ] && [ "$ONLY_THERE" = yes ] && [ "$DISABLE_AUTOUPDATER" = 1 ] && echo "9.8.7 (Claude Code)"`, "9.8.7"},
 		"fails":          {"echo 9.8.7; exit 1", ""},
 		"prints nothing": {"exit 0", ""},
-		"not on PATH":    {"", ""},
+		"no binary":      {"", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			bin := t.TempDir()
-			if tc.script != "" {
-				if err := os.WriteFile(filepath.Join(bin, BinaryName), []byte("#!/bin/sh\n"+tc.script+"\n"), 0o700); err != nil {
+			write := func(path, script string) {
+				if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script+"\n"), 0o700); err != nil {
 					t.Fatal(err)
 				}
 			}
+			location := location
+			if tc.script != "" {
+				location.Binary = filepath.Join(t.TempDir(), "pinned")
+				write(location.Binary, tc.script)
+			}
+			// The claude on PATH is not the one the driver runs.
+			bin := t.TempDir()
+			ran := filepath.Join(bin, "ran")
+			write(filepath.Join(bin, BinaryName), ": > '"+ran+"'; echo 6.6.6")
 			t.Setenv("PATH", bin)
 
 			var stream bytes.Buffer
@@ -547,8 +555,11 @@ func TestAProviderOnPathReportsTheVersionItsCLIPrints(t *testing.T) {
 			if err != nil || saved.CLIVersion != tc.want {
 				t.Fatalf("SaveSession = %+v, %v, want version %q", saved, err, tc.want)
 			}
-			// The version is the one that saved, whatever is on PATH now.
-			t.Setenv("PATH", t.TempDir())
+			if _, err := os.Stat(ran); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the claude on PATH was run: %v", err)
+			}
+			// The version is the one that saved, whatever runs now.
+			location.Binary = ""
 			restored, err := p.RestoreSession(t.Context(), location, &stream)
 			if err != nil || restored != saved {
 				t.Errorf("RestoreSession = %+v, %v, want %+v", restored, err, saved)

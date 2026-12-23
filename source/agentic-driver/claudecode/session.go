@@ -45,7 +45,7 @@ const (
 	// folder's name and appends a hash.
 	projectFolderLimit = 200
 
-	// versionTimeout bounds asking the CLI on PATH for its version.
+	// versionTimeout bounds asking a CLI for its version.
 	versionTimeout = 10 * time.Second
 )
 
@@ -192,19 +192,19 @@ func (p *Provider) SaveSession(ctx context.Context, at agentic.SessionLocation, 
 
 // SaveSession copies the session's transcript, its sub-agents' and tools' files,
 // and its plans, and nothing else of the configuration folder. The version comes
-// from asking the claude on PATH, and is empty when it does not answer.
+// from asking the binary the driver runs, and is empty when it does not answer.
 func (p *PathProvider) SaveSession(ctx context.Context, at agentic.SessionLocation, w io.Writer) (agentic.SavedSession, error) {
-	return p.save(ctx, at, w, func() string { return p.versionOnPath(ctx, at) })
+	return p.save(ctx, at, w, func() string { return p.askVersion(ctx, at) })
 }
 
-func (p *PathProvider) versionOnPath(ctx context.Context, at agentic.SessionLocation) string {
-	binary, err := exec.LookPath(BinaryName)
-	if err != nil {
+func (p *PathProvider) askVersion(ctx context.Context, at agentic.SessionLocation) string {
+	if at.Binary == "" {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(ctx, versionTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, "--version") // #nosec G204 -- the binary a run executes, with a fixed argument
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
+	cmd := exec.CommandContext(ctx, at.Binary, "--version") // #nosec G204 -- the binary the Driver runs, with a fixed argument
 	cmd.Dir = at.WorkDir
 	cmd.Env = slices.Clip(at.Env)
 	for name, value := range p.dialectEnv() {

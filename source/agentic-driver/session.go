@@ -33,6 +33,8 @@ type SessionLocation struct {
 	// Env is the child's environment, without the credential. It carries no
 	// dialect variable: a provider lays its own settings on top, as for a run.
 	Env []string
+	// Binary is the executable a run of this Driver starts.
+	Binary string
 }
 
 // SaveSession writes a copy of a session that has ended its turn to w. workDir
@@ -105,5 +107,5 @@ func (d *Driver) sessionLocation(workDir string) (SessionLocation, error) {
 	if err != nil {
 		return SessionLocation{}, err
 	}
-	return SessionLocation{WorkDir: dir, Env: env}, nil
+	return SessionLocation{WorkDir: dir, Env: env, Binary: d.binary}, nil
 }
