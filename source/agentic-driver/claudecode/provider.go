@@ -679,6 +679,7 @@ var (
 	_ agentic.SchemaConstrainer = (*Provider)(nil)
 	_ agentic.SystemPrompter    = (*Provider)(nil)
 	_ agentic.MCPConfigurer     = (*Provider)(nil)
+	_ agentic.SessionSaver      = (*Provider)(nil)
 
 	// The same dialect, minus the two capabilities that depend on owning the
 	// binary. A PathProvider that gained a Pinner would be claiming to have
@@ -696,6 +697,7 @@ var (
 	_ agentic.SchemaConstrainer = (*PathProvider)(nil)
 	_ agentic.SystemPrompter    = (*PathProvider)(nil)
 	_ agentic.MCPConfigurer     = (*PathProvider)(nil)
+	_ agentic.SessionSaver      = (*PathProvider)(nil)
 )
 
 // Install downloads and verifies a version.

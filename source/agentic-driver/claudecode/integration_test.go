@@ -14,7 +14,9 @@
 package claudecode
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -384,5 +386,169 @@ func TestARunThatGivesUpOnTheShapeIsStillReportedAsSuccessByTheCLI(t *testing.T)
 	}
 	if result.Text == "" {
 		t.Error("Text is empty, so the agent's account of why it could not answer is lost")
+	}
+}
+
+// signedOutDriver runs the pinned build with no credential, on a configuration
+// folder of its own, so that its runs reach no account and cost nothing.
+func signedOutDriver(t *testing.T, binary, configDir string) *agentic.Driver {
+	t.Helper()
+
+	p, err := New(t.TempDir(), WithConfigDir(configDir))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	// The isolated environment is built from a fixed list, so no credential of
+	// the caller's reaches the child.
+	d, err := agentic.New(p,
+		agentic.WithBinary(binary),
+		agentic.WithCredentials(agentic.Isolated("")),
+		agentic.WithTimeout(time.Minute))
+	if err != nil {
+		t.Fatalf("agentic.New: %v", err)
+	}
+	return d
+}
+
+// A signed-out CLI records the prompt and its own "not logged in" answer, which
+// is a session it can resume. This costs nothing.
+func TestASignedOutSessionResumesFromACopyInTheRealCLI(t *testing.T) {
+	binary := os.Getenv("AGENTIC_CLAUDE_BINARY")
+	if binary == "" {
+		p, err := New(t.TempDir())
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if _, err := p.Install(t.Context(), ""); err != nil {
+			t.Fatalf("Install: %v", err)
+		}
+		binary = p.BinaryPath()
+	}
+	workDir := t.TempDir()
+	from := signedOutDriver(t, binary, t.TempDir())
+	configDir := t.TempDir()
+	to := signedOutDriver(t, binary, configDir)
+
+	first, err := from.Run(t.Context(), agentic.Request{Prompt: "hi", WorkDir: workDir})
+	if err != nil {
+		t.Fatalf("first turn: %v", err)
+	}
+	if !first.IsError || first.Usage.OutputTokens != 0 {
+		t.Fatalf("the CLI answered, so it is signed in: %+v", first)
+	}
+
+	var saved bytes.Buffer
+	if _, err := from.SaveSession(t.Context(), first.SessionID, workDir, &saved); err != nil {
+		t.Fatalf("SaveSession: %v", err)
+	}
+	if _, err := to.RestoreSession(t.Context(), workDir, &saved); err != nil {
+		t.Fatalf("RestoreSession: %v", err)
+	}
+	transcripts, err := filepath.Glob(filepath.Join(configDir, "projects", "*", first.SessionID+".jsonl"))
+	if err != nil || len(transcripts) != 1 {
+		t.Fatalf("restored transcripts = %q, %v, want one", transcripts, err)
+	}
+	restored, err := os.ReadFile(transcripts[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	second, err := to.Run(t.Context(), agentic.Request{Prompt: "again", WorkDir: workDir, SessionID: first.SessionID})
+	if errors.Is(err, agentic.ErrSessionNotFound) {
+		t.Fatalf("the CLI did not find the restored session: %v", err)
+	}
+	if err != nil {
+		t.Fatalf("resumed turn: %v", err)
+	}
+	// A resume that finds nothing answers with another text and leaves the
+	// transcript as it is.
+	if second.SessionID != first.SessionID || second.Text != first.Text {
+		t.Errorf("the resumed turn answered %+v, want the first turn's session and answer %+v", second, first)
+	}
+	resumed, err := os.ReadFile(transcripts[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(resumed, restored) || len(resumed) == len(restored) {
+		t.Errorf("the resumed turn did not continue the restored transcript (%d bytes, then %d)", len(restored), len(resumed))
+	}
+}
+
+// The same round trip with a session worth keeping: one that a sub-agent and a
+// large tool output gave files of their own. The restore goes to the same
+// configuration folder, emptied of the session, because the transcript names a
+// large output by its absolute path.
+func TestASessionWithASubAgentResumesFromACopyInTheRealCLI(t *testing.T) {
+	config := os.Getenv("CLAUDE_CONFIG_DIR")
+	if config == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		config = filepath.Join(home, ".claude")
+	}
+	workDir := t.TempDir()
+	d := integrationDriver(t)
+
+	first, err := d.Run(t.Context(), agentic.Request{
+		Prompt: "Do two things. First, delegate to the keeper agent and note the word it answers. " +
+			"Second, run this exact command with Bash: seq 1 60000. Then reply with just: done",
+		Model:          "haiku",
+		WorkDir:        workDir,
+		PermissionMode: "dontAsk",
+		AllowedTools:   []string{"Agent", "Bash(seq *)"},
+		Agents: map[string]agentic.Agent{
+			"keeper": {Description: "Knows the word.", Prompt: "Reply with the single word: pomegranate"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("first turn: %v", err)
+	}
+	if first.IsError {
+		t.Fatalf("the CLI reported an error: %s", first.Text)
+	}
+
+	var saved bytes.Buffer
+	if _, err := d.SaveSession(t.Context(), first.SessionID, workDir, &saved); err != nil {
+		t.Fatalf("SaveSession: %v", err)
+	}
+	files, err := filepath.Glob(filepath.Join(config, "projects", "*", first.SessionID))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("session folders = %q, %v, want one", files, err)
+	}
+	var kept []string
+	for _, kind := range []string{"subagents", "tool-results"} {
+		found, err := filepath.Glob(filepath.Join(files[0], kind, "*"))
+		if err != nil || len(found) == 0 {
+			t.Fatalf("the session has no %s files: %v", kind, err)
+		}
+		kept = append(kept, found...)
+	}
+	if err := os.RemoveAll(files[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(files[0] + ".jsonl"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := d.RestoreSession(t.Context(), workDir, &saved); err != nil {
+		t.Fatalf("RestoreSession: %v", err)
+	}
+	for _, name := range kept {
+		if _, err := os.Stat(name); err != nil {
+			t.Errorf("not restored: %v", err)
+		}
+	}
+	second, err := d.Run(t.Context(), agentic.Request{
+		Prompt:    "Which word did the keeper agent answer? Reply with just that word.",
+		SessionID: first.SessionID,
+		Model:     "haiku",
+		WorkDir:   workDir,
+	})
+	if err != nil {
+		t.Fatalf("resumed turn: %v", err)
+	}
+	if !strings.Contains(strings.ToLower(second.Text), "pomegranate") {
+		t.Errorf("the resumed turn answered %q, so it did not see the first turn", second.Text)
 	}
 }
