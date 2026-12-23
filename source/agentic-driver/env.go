@@ -53,6 +53,19 @@ func Isolated(token string) Credentials { return Credentials{isolated: true, tok
 // driver deliberately injected and hand the CLI no credential at all, which
 // fails as an authentication error miles from its cause.
 func (d *Driver) buildEnv(inv Invocation) ([]string, error) {
+	env, err := d.baseEnv(inv)
+	if err != nil || !d.creds.isolated {
+		return env, err
+	}
+	// The credential goes on last, so it survives the scrub and cannot be
+	// shadowed by a dialect variable of the same name. baseEnv has already
+	// refused a provider that is no Isolator.
+	iso := d.provider.(Isolator)
+	return append(env, sortedKV(iso.AuthEnv(d.creds.token))...), nil
+}
+
+// baseEnv is the child's environment without the credential the driver adds.
+func (d *Driver) baseEnv(inv Invocation) ([]string, error) {
 	if !d.creds.isolated {
 		// Everything the caller has, plus the provider's dialect settings.
 		// Applying DenyEnv here would be the opposite of what ambient means: a
@@ -84,11 +97,7 @@ func (d *Driver) buildEnv(inv Invocation) ([]string, error) {
 	}
 
 	// Everything that could have come from somewhere else is scrubbed first.
-	out := scrub(sortedKV(env), iso.DenyEnv())
-
-	// The credential goes on last, so it survives the scrub and cannot be
-	// shadowed by a dialect variable of the same name.
-	return append(out, sortedKV(iso.AuthEnv(d.creds.token))...), nil
+	return scrub(sortedKV(env), iso.DenyEnv()), nil
 }
 
 // scrub drops any denied variable from an assembled environment.

@@ -16,6 +16,7 @@ package agentic
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"time"
 )
 
@@ -147,6 +148,34 @@ type Resumer interface {
 	// otherwise start a fresh session and answer as though it had read the
 	// history.
 	ResumeArgs(sessionID string) []string
+}
+
+// SessionSaver is optional: the provider can copy a session into a stream and
+// put it back, on another machine if need be. Only the provider reads the
+// stream's format.
+//
+// An implementation keeps these terms:
+//
+//   - The session id and every path inside a copy are untrusted. An id that is
+//     not a plain name, or an unexpected entry, is refused with ErrSessionCopy.
+//   - RestoreSession checks the whole copy before changing anything, buffering
+//     it on disk rather than in memory. A failure while writing may leave part
+//     of a session, and restoring again replaces it.
+//   - A successful restore replaces whatever is there for that id.
+//   - SavedSession.CLIVersion is the version that saved, from both calls, and is
+//     empty when unknown. It is reported and never checked.
+//   - The working copy's path is checked at restore only, answering
+//     ErrWorkDirMismatch when it differs from the one saved.
+//   - SaveSession answers ErrSessionNotFound when there is nothing under the id.
+//     A failed save may have written part of a stream: the caller discards it,
+//     and RestoreSession refuses it with ErrSessionCopy.
+//
+// The caller saves only a session whose run has ended.
+type SessionSaver interface {
+	// SaveSession writes a copy of the session at.SessionID to w.
+	SaveSession(ctx context.Context, at SessionLocation, w io.Writer) (SavedSession, error)
+	// RestoreSession puts back the session copied in r.
+	RestoreSession(ctx context.Context, at SessionLocation, r io.Reader) (SavedSession, error)
 }
 
 // AgentDefiner is optional: the provider accepts a roster of subagents on the
