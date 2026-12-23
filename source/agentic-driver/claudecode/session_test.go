@@ -623,3 +623,371 @@ func (w *shortWriter) Write(p []byte) (int, error) {
 	}
 	return n, nil
 }
+
+func openRoot(t *testing.T, dir string) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	return root
+}
+
+// lock gives a folder a mode that denies something, until the test ends.
+func lock(t *testing.T, dir string, mode fs.FileMode) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores permissions")
+	}
+	if err := os.Chmod(dir, mode); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+}
+
+func TestARecordOfExactlyTheLimitIsSavedAndRestored(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{testTranscript: "session"})
+	p := providerAt(t, dir)
+	record := testRecord(testTranscript)
+	record.Version = "v"
+	encoded, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := strings.Repeat("v", sessionRecordLimit-len(encoded)+1)
+
+	var stream bytes.Buffer
+	saved, err := p.save(t.Context(), at(testSession), &stream, func() string { return version })
+	if err != nil {
+		t.Fatalf("save at the limit: %v", err)
+	}
+	if restored, err := p.RestoreSession(t.Context(), at(""), &stream); err != nil || restored != saved {
+		t.Errorf("RestoreSession at the limit: %v", err)
+	}
+
+	stream.Reset()
+	_, err = p.save(t.Context(), at(testSession), &stream, func() string { return version + "v" })
+	if !errors.Is(err, agentic.ErrSessionCopy) || stream.Len() != 0 {
+		t.Errorf("save over the limit = %v after %d bytes, want ErrSessionCopy and none", err, stream.Len())
+	}
+}
+
+// The files are sparse, and collecting reads only their sizes.
+func TestASessionOfExactlyTheLimitIsCollected(t *testing.T) {
+	const small = 5
+	name := testFiles + "x"
+	for _, tc := range []struct {
+		size int64
+		want error
+	}{
+		{sessionLimit - small, nil},
+		{sessionLimit - small + 1, agentic.ErrSessionCopy},
+	} {
+		dir := t.TempDir()
+		writeFiles(t, dir, map[string]string{testTranscript: strings.Repeat("x", small), name: ""})
+		if err := os.Truncate(filepath.Join(dir, name), tc.size); err != nil {
+			t.Fatal(err)
+		}
+		record := testRecord()
+		sizes, err := record.collect(openRoot(t, dir))
+		if !errors.Is(err, tc.want) {
+			t.Errorf("collect with %d bytes = %v, want %v", small+tc.size, err, tc.want)
+		}
+		if tc.want == nil && !slices.Equal(sizes, []int64{small, tc.size}) {
+			t.Errorf("collect = %v, want the size of each file", sizes)
+		}
+	}
+}
+
+// copyAt is a copy opened past its record, of which size bytes are already read.
+func copyAt(t *testing.T, stream []byte, size int64) *sessionCopy {
+	t.Helper()
+	sc := &sessionCopy{ctx: t.Context(), size: size}
+	if _, err := sc.open(bytes.NewReader(stream), testWorkDir); err != nil {
+		t.Fatal(err)
+	}
+	return sc
+}
+
+func TestTheSizeLimitCountsTheEntriesAlreadyExtracted(t *testing.T) {
+	const body = "12345"
+	stream := copyOf(t, testRecord(testTranscript), file(testTranscript, body))
+	for _, tc := range []struct {
+		before int64
+		want   error
+	}{
+		{sessionLimit - int64(len(body)), nil},
+		{sessionLimit - int64(len(body)) + 1, agentic.ErrSessionCopy},
+	} {
+		dir := t.TempDir()
+		sc := copyAt(t, stream, tc.before)
+		if err := sc.extract(openRoot(t, dir), testTranscript, "staged"); !errors.Is(err, tc.want) {
+			t.Errorf("extract after %d bytes = %v, want %v", tc.before, err, tc.want)
+		}
+		want := map[string]string{}
+		if tc.want == nil {
+			want["staged"] = body
+			if sc.size != sessionLimit {
+				t.Errorf("extract counted %d bytes, want %d", sc.size, sessionLimit)
+			}
+		}
+		if got := readFiles(t, dir); !maps.Equal(got, want) {
+			t.Errorf("extract after %d bytes wrote %q, want %q", tc.before, got, want)
+		}
+	}
+}
+
+func TestAnEntryCutShortIsTheCopysFault(t *testing.T) {
+	short := file(testTranscript, "12345")
+	short.Size = 100
+	sc := copyAt(t, copyOf(t, testRecord(testTranscript), short), 0)
+	err := sc.extract(openRoot(t, t.TempDir()), testTranscript, "staged")
+	if !errors.Is(err, agentic.ErrSessionCopy) || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("extract = %v, want ErrSessionCopy for an unexpected end", err)
+	}
+}
+
+func TestAFileThatCannotBeWrittenIsNotTheCopysFault(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"taken": "kept"})
+	stream := copyOf(t, testRecord(testTranscript), file(testTranscript, "new"))
+	for _, dest := range []string{"taken", "taken/below"} {
+		err := copyAt(t, stream, 0).extract(openRoot(t, dir), testTranscript, dest)
+		if err == nil || errors.Is(err, agentic.ErrSessionCopy) {
+			t.Errorf("extract to %s = %v, want an error that is not ErrSessionCopy", dest, err)
+		}
+	}
+	if got := readFiles(t, dir); got["taken"] != "kept" {
+		t.Errorf("extract replaced the file: %q", got)
+	}
+}
+
+// A file longer than one read arrives in several.
+func TestALongFileIsRestoredWhole(t *testing.T) {
+	dir := t.TempDir()
+	long := strings.Repeat("0123456789", 100_000)
+	stream := copyOf(t, testRecord(testTranscript), file(testTranscript, long))
+	if _, err := providerAt(t, dir).RestoreSession(t.Context(), at(""), bytes.NewReader(stream)); err != nil {
+		t.Fatalf("RestoreSession: %v", err)
+	}
+	if got := readFiles(t, dir)[testTranscript]; got != long {
+		t.Errorf("restored %d bytes, want the %d saved", len(got), len(long))
+	}
+}
+
+func TestWhatFollowsTheTarIsBounded(t *testing.T) {
+	zr, err := gzip.NewReader(bytes.NewReader(copyOf(t, testRecord(testTranscript), file(testTranscript, "new"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const trailer = 1024 // the two empty blocks that end a tar
+	for name, tc := range map[string]struct {
+		plain []byte
+		want  error
+	}{
+		"padding under the limit": {append(slices.Clone(whole), make([]byte, sessionPaddingLimit-1)...), nil},
+		"padding at the limit":    {append(slices.Clone(whole), make([]byte, sessionPaddingLimit)...), agentic.ErrSessionCopy},
+		"no tar header":           {append(slices.Clone(whole[:len(whole)-trailer]), bytes.Repeat([]byte("x"), trailer)...), agentic.ErrSessionCopy},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var stream bytes.Buffer
+			zw := gzip.NewWriter(&stream)
+			if _, err := zw.Write(tc.plain); err != nil {
+				t.Fatal(err)
+			}
+			if err := zw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			_, err := providerAt(t, t.TempDir()).RestoreSession(t.Context(), at(""), &stream)
+			if !errors.Is(err, tc.want) {
+				t.Errorf("RestoreSession = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestAReaderWhoseContextEndedReadsNothing(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	source := strings.NewReader("unread")
+	n, err := contextReader{ctx, source}.Read(make([]byte, 8))
+	if n != 0 || !errors.Is(err, context.Canceled) {
+		t.Errorf("Read = %d, %v, want 0 and context.Canceled", n, err)
+	}
+	if source.Len() != len("unread") {
+		t.Error("Read took bytes from the source")
+	}
+}
+
+// cancelAtEnd cancels as it reports the end of the stream.
+type cancelAtEnd struct {
+	r      io.Reader
+	cancel context.CancelFunc
+}
+
+func (c cancelAtEnd) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if err == io.EOF {
+		c.cancel()
+	}
+	return n, err
+}
+
+func TestARestoreCancelledOnceReadInstallsNothing(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, sessionFiles())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stream := copyOf(t, testRecord(testTranscript), file(testTranscript, "new"))
+	_, err := providerAt(t, dir).RestoreSession(ctx, at(""), cancelAtEnd{bytes.NewReader(stream), cancel})
+	if !errors.Is(err, context.Canceled) || errors.Is(err, agentic.ErrSessionCopy) {
+		t.Errorf("RestoreSession = %v, want only context.Canceled", err)
+	}
+	if got := readFiles(t, dir); !maps.Equal(got, sessionFiles()) {
+		t.Errorf("the folder holds %q, want it unchanged", got)
+	}
+}
+
+// The version is asked for between listing the files and copying them, which is
+// where a running CLI can change one.
+func TestASessionThatChangesWhileSavedIsAnError(t *testing.T) {
+	for name, change := range map[string]func(transcript string) error{
+		"removed": os.Remove,
+		"grown":   func(name string) error { return os.WriteFile(name, []byte("longer than it was"), 0o600) },
+		"cut":     func(name string) error { return os.Truncate(name, 1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFiles(t, dir, map[string]string{testTranscript: "session"})
+			_, err := providerAt(t, dir).save(t.Context(), at(testSession), io.Discard, func() string {
+				if err := change(filepath.Join(dir, testTranscript)); err != nil {
+					t.Fatal(err)
+				}
+				return ""
+			})
+			if err == nil {
+				t.Error("save reported a complete copy")
+			}
+		})
+	}
+}
+
+// An unreadable configuration folder may hold the session, so it is not
+// reported as one that does not.
+func TestSavingFromAFolderItCannotListIsNotNotFound(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"config":   {"config": ""},
+		"projects": {"config/projects": ""},
+		"project":  {"config/projects/" + testFolder: ""},
+		"plans":    {"config/" + testTranscript: "", "config/plans": ""},
+	} {
+		t.Run(name+" is a file", func(t *testing.T) {
+			dir := t.TempDir()
+			writeFiles(t, dir, files)
+			var w bytes.Buffer
+			_, err := providerAt(t, filepath.Join(dir, "config")).SaveSession(t.Context(), at(testSession), &w)
+			if err == nil || errors.Is(err, agentic.ErrSessionNotFound) || w.Len() != 0 {
+				t.Errorf("SaveSession = %v after %d bytes, want an error other than ErrSessionNotFound and none", err, w.Len())
+			}
+		})
+	}
+}
+
+func TestCollectingNeedsTheTranscript(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"no transcript":      {testFiles + "x": ""},
+		"projects is a file": {"projects": ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFiles(t, dir, files)
+			record := testRecord()
+			if sizes, err := record.collect(openRoot(t, dir)); err == nil {
+				t.Errorf("collect = %v, want an error", sizes)
+			}
+		})
+	}
+}
+
+// The transcript is what the CLI resumes, so a restore that fails part-way must
+// not leave one beside files that are not its own.
+func TestARestoreThatCannotInstallLeavesNoMixedSession(t *testing.T) {
+	const older = "older"
+	project := "projects/" + testFolder
+	for name, tc := range map[string]struct {
+		files map[string]string
+		spoil func(t *testing.T, dir string)
+		// transcript is what the folder holds as the transcript afterwards.
+		transcript string
+	}{
+		"projects is a file": {map[string]string{"projects": ""}, nil, ""},
+		"plans is a file":    {map[string]string{testTranscript: older, "plans": ""}, nil, ""},
+		"project folder is read-only": {map[string]string{testTranscript: older},
+			func(t *testing.T, dir string) { lock(t, filepath.Join(dir, project), 0o500) }, older},
+		"files folder is read-only": {map[string]string{testTranscript: older, testFiles + "x": older},
+			func(t *testing.T, dir string) { lock(t, filepath.Join(dir, testFiles), 0o500) }, ""},
+		"plans folder is read-only": {map[string]string{testTranscript: older, testPlan: older},
+			func(t *testing.T, dir string) { lock(t, filepath.Join(dir, "plans"), 0o500) }, ""},
+		"plans folder is read-only and empty": {map[string]string{testTranscript: older, "plans/other.md": ""},
+			func(t *testing.T, dir string) { lock(t, filepath.Join(dir, "plans"), 0o500) }, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFiles(t, dir, tc.files)
+			if tc.spoil != nil {
+				tc.spoil(t, dir)
+			}
+			stream := copyOf(t, testRecord(testTranscript, testPlan), file(testTranscript, "new"), file(testPlan, "new"))
+			_, err := providerAt(t, dir).RestoreSession(t.Context(), at(""), bytes.NewReader(stream))
+			if err == nil || errors.Is(err, agentic.ErrSessionCopy) {
+				t.Errorf("RestoreSession = %v, want an error that does not blame the copy", err)
+			}
+			got := readFiles(t, dir)
+			if got[testTranscript] != tc.transcript {
+				t.Errorf("the transcript is %q, want %q", got[testTranscript], tc.transcript)
+			}
+			for name := range got {
+				if strings.HasPrefix(name, ".restore-") {
+					t.Errorf("the restore left %s behind", name)
+				}
+			}
+		})
+	}
+}
+
+func TestInstallingNeedsAFolderForEachFile(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"staged/" + testTranscript: "new"})
+	root := openRoot(t, dir)
+	lock(t, dir, 0o500)
+	if err := testRecord(testTranscript).install(root, "staged"); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("install = %v, want the error of the folder it cannot make", err)
+	}
+}
+
+func TestRestoringNeedsAConfigurationFolderItCanOpen(t *testing.T) {
+	stream := copyOf(t, testRecord(testTranscript), file(testTranscript, "new"))
+	for name, config := range map[string]func(t *testing.T, dir string) string{
+		"below a file": func(t *testing.T, dir string) string {
+			writeFiles(t, dir, map[string]string{"file": ""})
+			return filepath.Join(dir, "file", "config")
+		},
+		"unreadable": func(t *testing.T, dir string) string {
+			lock(t, dir, 0)
+			return dir
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := providerAt(t, config(t, t.TempDir())).RestoreSession(t.Context(), at(""), bytes.NewReader(stream))
+			if err == nil || errors.Is(err, agentic.ErrSessionCopy) {
+				t.Errorf("RestoreSession = %v, want an error that does not blame the copy", err)
+			}
+		})
+	}
+}
