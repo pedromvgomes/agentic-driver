@@ -335,7 +335,8 @@ func projectFolders(root *os.Root, at agentic.SessionLocation) ([]string, error)
 // collect lists the session's files in the record and returns their sizes, in
 // the same order. Anything but a regular file is an error: a link could bring in
 // a file from outside the allow-list, and leaving it out would lose part of the
-// session without a word.
+// session without a word. The session's project and files folders must be real
+// folders too, since a link in their place brings in another folder's files.
 func (r *sessionRecord) collect(root *os.Root) ([]int64, error) {
 	var sizes []int64
 	var total int64
@@ -356,6 +357,18 @@ func (r *sessionRecord) collect(root *os.Root) ([]int64, error) {
 		return nil
 	}
 
+	for _, name := range []string{path.Dir(r.filesDir()), r.filesDir()} {
+		info, err := root.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("claudecode: %s is not a folder, so the session cannot be saved", name)
+		}
+	}
 	if err := add(r.transcript()); err != nil {
 		return nil, err
 	}

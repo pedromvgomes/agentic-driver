@@ -406,11 +406,30 @@ func TestSavingFailsOnAFileItCannotCopy(t *testing.T) {
 			}
 		}
 	}
+	// The target is relative and stays inside the configuration folder, so
+	// os.Root follows it.
+	moved := func(name, to string) func(t *testing.T, dir string) {
+		return func(t *testing.T, dir string) {
+			from, dest := filepath.Join(dir, name), filepath.Join(dir, to)
+			if err := os.Rename(from, dest); err != nil {
+				t.Fatal(err)
+			}
+			target, err := filepath.Rel(filepath.Dir(from), dest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, from); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	for name, spoil := range map[string]func(t *testing.T, dir string){
 		"linked transcript": link(testTranscript),
 		"linked file":       link(testFiles + "tool-results/linked.txt"),
 		"linked folder":     link(strings.TrimSuffix(testFiles, "/")),
 		"linked plan":       link(testPlan),
+		"files folder linked within the config folder": moved(strings.TrimSuffix(testFiles, "/"), "elsewhere"),
+		"project folder linked to a sibling":           moved("projects/"+testFolder, "projects/sibling"),
 		"over the limit": func(t *testing.T, dir string) {
 			if err := os.Truncate(filepath.Join(dir, testFiles+"tool-results/out.txt"), sessionLimit); err != nil {
 				t.Fatal(err)
