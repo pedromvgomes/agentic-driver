@@ -160,26 +160,56 @@ func TestASystemPromptTooLargeForOneArgumentIsRefusedBeforeSpawning(t *testing.T
 	}
 }
 
-// A server is a command, so the flag that shuts out every source but the caller
-// is on a run that defines none as well.
-func TestEveryRunLoadsOnlyTheMCPServersTheCallerDefines(t *testing.T) {
-	for name, servers := range map[string]map[string]agentic.MCPServer{
-		"none":  nil,
-		"empty": {},
-		"one":   {"files": {Command: "files-mcp"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			inv, err := testProvider(t).StreamCommand(agentic.Request{Prompt: "hi", MCPServers: servers})
-			if err != nil {
-				t.Fatalf("StreamCommand: %v", err)
-			}
-			if want := []string{"--setting-sources", "", "--strict-mcp-config"}; !slices.Equal(inv.Args[:3], want) {
-				t.Errorf("argv = %q, want it to open with %q", inv.Args, want)
-			}
-			if got := slices.Contains(inv.Args, "--mcp-config"); got != (len(servers) > 0) {
-				t.Errorf("--mcp-config present = %v for %d servers: %q", got, len(servers), inv.Args)
-			}
-		})
+// The flags take effect from the front of argv, where no later argument can
+// shadow them, and belong to the credential mode rather than to the request.
+func TestOnlyAnIsolatedRunIsKeptFromLoadingConfiguration(t *testing.T) {
+	isolation := []string{"--setting-sources", "", "--strict-mcp-config"}
+	requests := map[string]agentic.Request{
+		"plain":   {Prompt: "hi"},
+		"resumed": {Prompt: "hi", SessionID: "s1"},
+		"scripted": {
+			Prompt:       "hi",
+			SystemPrompt: "be brief",
+			MCPServers:   map[string]agentic.MCPServer{"files": {Command: "files-mcp"}},
+			AllowedTools: []string{"Read"},
+			Agents:       map[string]agentic.Agent{"curator": {Description: "d", Prompt: "p"}},
+		},
+	}
+
+	for name, req := range requests {
+		for mode, creds := range map[string]agentic.Credentials{
+			"ambient":  agentic.Ambient(),
+			"isolated": agentic.Isolated("the-token"),
+		} {
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				fake := (&agentictest.Fake{Stdout: string(golden(t, "stream.ndjson"))}).Build(t)
+				d, err := agentic.New(testProvider(t), agentic.WithBinary(fake.Path()), agentic.WithCredentials(creds))
+				if err != nil {
+					t.Fatalf("agentic.New: %v", err)
+				}
+				if _, err := d.Run(t.Context(), req); err != nil {
+					t.Fatalf("Run: %v", err)
+				}
+
+				// The request's own arguments are the same in both modes.
+				inv, err := testProvider(t).StreamCommand(req)
+				if err != nil {
+					t.Fatalf("StreamCommand: %v", err)
+				}
+				want := inv.Args
+				if mode == "isolated" {
+					want = slices.Concat(isolation, inv.Args)
+				}
+				if got := fake.Recorded(t).Args; !slices.Equal(got, want) {
+					t.Errorf("argv = %q, want %q", got, want)
+				}
+				for _, flag := range []string{"--setting-sources", "--strict-mcp-config"} {
+					if slices.Contains(inv.Args, flag) {
+						t.Errorf("StreamCommand argv = %q, want no %s", inv.Args, flag)
+					}
+				}
+			})
+		}
 	}
 }
 

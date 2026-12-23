@@ -163,21 +163,18 @@ func (p *Provider) SigningIdentity() string {
 	return "OpenPGP " + SigningKeyFingerprint + " (Anthropic Claude Code Release Signing <security@anthropic.com>)"
 }
 
-// baseArgs are the flags every invocation carries, in the order they must
-// appear.
+// IsolationArgs keep the CLI from loading configuration.
 //
-// --setting-sources ” comes first so no caller can forget it and no later
-// positional can shadow it. It is the measure that is easy to omit and
-// impossible to notice: apiKeyHelper is a SETTINGS-FILE key, not an environment
-// variable. It outranks an injected token, it is invisible to `env`, and a
-// perfectly constructed environment does not touch it. Refusing to load
-// settings files at all is the only thing that closes it.
+// --setting-sources "" loads no settings file. It is the measure that is easy to
+// omit and impossible to notice: apiKeyHelper is a SETTINGS-FILE key, not an
+// environment variable. It outranks an injected token, it is invisible to `env`,
+// and a perfectly constructed environment does not touch it.
 //
 // --strict-mcp-config limits the run to the servers of --mcp-config, and to none
-// when that flag is absent. It is on every run, because an MCP server is a
-// command: without it the account's connectors load, and a checkout's .mcp.json
-// can name a command for the CLI to start.
-func (p *dialect) baseArgs() []string {
+// when that flag is absent. An MCP server is a command: without it the account's
+// connectors load, and a checkout's .mcp.json can name a command for the CLI to
+// start.
+func (p *dialect) IsolationArgs() []string {
 	return []string{"--setting-sources", "", "--strict-mcp-config"}
 }
 
@@ -206,7 +203,7 @@ func (p *dialect) StreamCommand(req agentic.Request) (agentic.Invocation, error)
 	env := p.dialectEnv()
 	maps.Copy(env, mcpEnv)
 
-	args := append(p.baseArgs(), "-p", "--output-format", "stream-json", "--verbose")
+	args := []string{"-p", "--output-format", "stream-json", "--verbose"}
 	args = append(args, common...)
 	return agentic.Invocation{
 		Args:  append(args, mcpArgs...),
@@ -472,9 +469,9 @@ var permissionModes = []string{
 
 // PermissionArgs constrains what the run may do.
 //
-// Both flags are argv, not settings-file keys, so they apply to a run started
-// with --setting-sources ” — the whole reason a scripted run can be given a
-// narrow grant at all.
+// Both flags are argv, not settings-file keys, so they apply in an isolated run,
+// which loads no settings file, as well as in an ambient one, which loads its
+// configuration beside them.
 //
 // The two are not cross-checked, and one combination is worth knowing about:
 // bypassPermissions with an allowlist renders both, and the mode wins. The
@@ -505,9 +502,9 @@ func (p *dialect) PermissionArgs(mode string, allowedTools []string) ([]string, 
 
 // DisallowArgs removes tools from the run.
 //
-// --disallowedTools is argv like --allowedTools, so it applies under
-// --setting-sources ”, and it takes precedence over both the allowlist and
-// the permission mode: a denied tool stays denied under bypassPermissions.
+// --disallowedTools is argv like --allowedTools, so it applies in both
+// credential modes, and it takes precedence over both the allowlist and the
+// permission mode: a denied tool stays denied under bypassPermissions.
 // That is what closes the gap an allowlist cannot — a tool that needs no
 // permission is never checked against the allowlist at all.
 //

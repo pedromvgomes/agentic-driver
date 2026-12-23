@@ -35,6 +35,8 @@ type isolatedSavingStub struct{ savingStub }
 
 func (*isolatedSavingStub) DenyEnv() []string { return []string{"DENIED"} }
 
+func (*isolatedSavingStub) IsolationArgs() []string { return nil }
+
 func (*isolatedSavingStub) AuthEnv(token string) map[string]string {
 	return map[string]string{"STUB_TOKEN": token}
 }

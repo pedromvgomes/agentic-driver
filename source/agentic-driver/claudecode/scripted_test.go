@@ -29,9 +29,8 @@ func build(t *testing.T, req agentic.Request) agentic.Invocation {
 	return inv
 }
 
-// A roster is how a scripted run reaches a subagent at all: the measure that
-// makes the run safe to script refuses to load the configuration where agent
-// definitions live.
+// A roster is how an isolated run reaches a subagent at all: it loads none of
+// the configuration where agent definitions live.
 func TestARosterIsDeclaredOnTheCommandLine(t *testing.T) {
 	inv := build(t, agentic.Request{
 		Prompt: "curate",
@@ -104,18 +103,15 @@ func TestAnUnusableRosterEntryIsRefusedBeforeAnyProcessStarts(t *testing.T) {
 	}
 }
 
-// Both flags are argv rather than settings-file keys, which is the whole reason
-// a run started with --setting-sources ” can still be given a narrow grant.
-func TestAScriptedGrantSurvivesRefusingToLoadSettings(t *testing.T) {
+// Both flags are argv rather than settings-file keys, which is why an isolated
+// run, which loads no settings file, can still be given a narrow grant.
+func TestAScriptedGrantTravelsInArgv(t *testing.T) {
 	inv := build(t, agentic.Request{
 		Prompt:         "curate",
 		PermissionMode: "acceptEdits",
 		AllowedTools:   []string{"Read", "Write"},
 	})
 
-	if sources, ok := flagValue(inv.Args, "--setting-sources"); !ok || sources != "" {
-		t.Fatalf("argv = %q, want it to still refuse settings sources", inv.Args)
-	}
 	if mode, _ := flagValue(inv.Args, "--permission-mode"); mode != "acceptEdits" {
 		t.Errorf("--permission-mode = %q", mode)
 	}
@@ -246,25 +242,10 @@ func TestTheStreamingSpellingCarriesTheSameGrant(t *testing.T) {
 	}
 }
 
-// The measure is first in argv so no caller can forget it and no later
-// positional can shadow it; a new flag inserted ahead of it would undo that
-// without any test noticing.
-func TestTheSettingsRefusalStaysFirstInArgv(t *testing.T) {
-	inv := build(t, agentic.Request{
-		Prompt:       "curate",
-		AllowedTools: []string{"Read"},
-		Agents:       map[string]agentic.Agent{"curator": {Description: "d", Prompt: "p"}},
-	})
-
-	if len(inv.Args) < 2 || inv.Args[0] != "--setting-sources" || inv.Args[1] != "" {
-		t.Fatalf("argv = %q, want it to open with --setting-sources ''", inv.Args)
-	}
-}
-
 // DisallowedTools closes what AllowedTools cannot: a tool that needs no
 // permission is invisible to an allowlist, so the denial has to be argv of
 // its own rather than piggyback on --allowedTools.
-func TestADenialSurvivesRefusingToLoadSettings(t *testing.T) {
+func TestADenialTravelsInArgv(t *testing.T) {
 	inv := build(t, agentic.Request{
 		Prompt:          "curate",
 		DisallowedTools: []string{"Agent", "Task"},

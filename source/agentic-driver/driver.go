@@ -454,7 +454,8 @@ func checkSchema(schema json.RawMessage) error {
 	return nil
 }
 
-// invocation asks the provider for the command.
+// invocation asks the provider for the command, and puts the provider's
+// isolation arguments ahead of it when the credentials are isolated.
 func (d *Driver) invocation(req Request) (Request, Invocation, error) {
 	req, err := d.prepare(req)
 	if err != nil {
@@ -464,6 +465,10 @@ func (d *Driver) invocation(req Request) (Request, Invocation, error) {
 	inv, err := d.provider.StreamCommand(req)
 	if err != nil {
 		return req, Invocation{}, err
+	}
+	if d.creds.isolated {
+		// New refuses isolated credentials for a provider that is no Isolator.
+		inv.Args = slices.Concat(d.provider.(Isolator).IsolationArgs(), inv.Args)
 	}
 	return req, inv, nil
 }
