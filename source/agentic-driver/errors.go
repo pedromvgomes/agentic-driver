@@ -69,7 +69,8 @@ var (
 	// provider that does not implement SessionSaver.
 	ErrSaveUnsupported = errors.New("provider does not support saving a session")
 
-	// ErrSessionNotFound means there is nothing to save under the session id.
+	// ErrSessionNotFound means there is no session under the id to save, or none
+	// the CLI can resume. It is not an ErrProviderUnavailable.
 	ErrSessionNotFound = errors.New("session not found")
 
 	// ErrSessionCopy means a saved session's stream is damaged, incomplete or

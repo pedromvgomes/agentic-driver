@@ -48,6 +48,12 @@ as opaque bytes, restorable on another machine. It never holds the working copy 
 **Driver**'s credential, though a session's record holds whatever the session read.
 _Avoid_: snapshot, checkpoint (both suggest the working copy is in it), export.
 
+**Lost session**:
+A resume of a session the CLI cannot find or cannot use. It is `ErrSessionNotFound`, and it is
+neither an **Outage** nor a **Verdict**: the CLI ran and was understood, but no turn was run, so
+there is no **Result**.
+_Avoid_: expired session, invalid session.
+
 ### Outcomes
 
 **Verdict**:

@@ -79,8 +79,9 @@ func (s *StandIn) Descriptor() agentic.Descriptor {
 	return agentic.Descriptor{ID: "stand-in", DisplayName: "Stand-in", Binary: s.path}
 }
 
-// StreamCommand takes the next reply. It returns ErrProviderUnavailable when
-// req resumes a session the store does not hold, or when no reply is left.
+// StreamCommand takes the next reply. It returns ErrSessionNotFound when req
+// resumes a session the store does not hold, and ErrProviderUnavailable when no
+// reply is left.
 func (s *StandIn) StreamCommand(req agentic.Request) (agentic.Invocation, error) {
 	id := req.SessionID
 	if id == "" {
@@ -88,7 +89,11 @@ func (s *StandIn) StreamCommand(req agentic.Request) (agentic.Invocation, error)
 	}
 	session := filepath.Join(s.store, id+".jsonl")
 	if req.SessionID != "" {
-		if _, err := os.Stat(session); err != nil {
+		_, err := os.Stat(session)
+		if errors.Is(err, fs.ErrNotExist) {
+			return agentic.Invocation{}, fmt.Errorf("%w: %s", agentic.ErrSessionNotFound, id)
+		}
+		if err != nil {
 			return agentic.Invocation{}, fmt.Errorf("%w: resume %s: %w", agentic.ErrProviderUnavailable, id, err)
 		}
 	}

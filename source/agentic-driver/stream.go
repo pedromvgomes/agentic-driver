@@ -126,6 +126,13 @@ func (d *Driver) Stream(ctx context.Context, req Request) (iter.Seq2[Event, erro
 		reaped = true
 		waitErr := cmd.Wait()
 
+		// A lost session is read from the stream, so it is not an unreadable
+		// event and not an outage.
+		if errors.Is(decodeErr, ErrSessionNotFound) {
+			yield(Event{}, fmt.Errorf("%s: %w%s",
+				d.descriptor.ID, decodeErr, d.suffix(stderr.Bytes(), req)))
+			return
+		}
 		if decodeErr != nil {
 			yield(Event{}, fmt.Errorf("%w: %s emitted an unreadable event: %w%s",
 				ErrProviderUnavailable, d.descriptor.ID, decodeErr, d.suffix(stderr.Bytes(), req)))
