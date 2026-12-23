@@ -422,14 +422,12 @@ constructed environment and the given token, and can still read configuration.
 What an ambient run loads is the caller's responsibility: the library does not
 filter, inspect or harden it
 ([ADR 0014](docs/adr/0014-an-ambient-run-is-the-cli-as-a-terminal-runs-it.md)).
-In a checkout, an ambient claudecode run runs that repository's hooks and MCP
-servers with the run's credential, and a settings file there or in the user's
-profile can replace the credential. A caller that does not trust a working
-directory or a profile runs claudecode isolated, or prepares what it hands over.
-
-If you are upgrading, an ambient claudecode run now loads settings, hooks,
-skills, MCP servers and connectors with no compile error to tell you, so check
-what each working directory and profile holds, or use `Isolated`.
+An ambient claudecode run loads settings, hooks, skills, MCP servers and
+connectors. In a checkout, it runs that repository's hooks and MCP servers with
+the run's credential, and a settings file there or in the user's profile can
+replace the credential. So check what each working directory and profile holds.
+A caller that does not trust one runs claudecode `Isolated`, or prepares what it
+hands over.
 
 ```go
 driver, err := agentic.New(provider,
