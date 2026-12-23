@@ -3,11 +3,13 @@ package claudecode
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	agentic "go.pedromvgomes.dev/agentic-driver"
-	"strings"
+	"go.pedromvgomes.dev/agentic-driver/agentictest"
 )
 
 // events decodes every line of a committed stream, mirroring what the driver
@@ -426,5 +428,26 @@ func TestWithNoAnswerTheLastLineIsTheVerdict(t *testing.T) {
 		`{"type":"result","result":"","modelUsage":{"last":{"inputTokens":1}}}`)
 	if result.Model != "last" {
 		t.Errorf("Model = %q, want the last line's", result.Model)
+	}
+}
+
+func TestAMissingSessionEndsARunAsSessionNotFound(t *testing.T) {
+	fake := (&agentictest.Fake{
+		Stdout:   string(golden(t, "missing-session.ndjson")),
+		Stderr:   "stderr detail",
+		ExitCode: 1,
+	}).Build(t)
+	d, err := agentic.New(testProvider(t), agentic.WithBinary(fake.Path()),
+		agentic.WithCredentials(agentic.Isolated("token")))
+	if err != nil {
+		t.Fatalf("agentic.New: %v", err)
+	}
+
+	_, err = d.Run(t.Context(), agentic.Request{Prompt: "hi", SessionID: "00000000-0000-4000-8000-000000000000"})
+	if !errors.Is(err, agentic.ErrSessionNotFound) || errors.Is(err, agentic.ErrProviderUnavailable) {
+		t.Fatalf("Run = %v, want ErrSessionNotFound alone", err)
+	}
+	if strings.Contains(err.Error(), "unreadable") || !strings.Contains(err.Error(), "stderr detail") {
+		t.Errorf("Run = %v, want the stderr suffix and no unreadable event", err)
 	}
 }

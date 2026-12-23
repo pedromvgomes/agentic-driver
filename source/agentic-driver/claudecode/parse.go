@@ -28,9 +28,12 @@ type envelope struct {
 	// that run reports is_error false with subtype "success", so its presence
 	// is the only thing that says the constraint held.
 	StructuredOutput json.RawMessage `json:"structured_output"`
-	NumTurns         int             `json:"num_turns"`
-	TotalCostUSD     float64         `json:"total_cost_usd"`
-	Usage            struct {
+	// StartupFailureReason names why the CLI ran no turn at all. It sits beside
+	// an errors list of prose, which is never read.
+	StartupFailureReason string  `json:"startup_failure_reason"`
+	NumTurns             int     `json:"num_turns"`
+	TotalCostUSD         float64 `json:"total_cost_usd"`
+	Usage                struct {
 		InputTokens              int `json:"input_tokens"`
 		OutputTokens             int `json:"output_tokens"`
 		CacheReadInputTokens     int `json:"cache_read_input_tokens"`
@@ -97,13 +100,19 @@ func (e envelope) model() string {
 // The exit code is not consulted. Claude Code exits non-zero for a rejected
 // credential and for a turn limit alike, and in both cases the envelope on
 // stdout is the more precise answer — the code adds nothing the body does not
-// already say. An exit code without a readable envelope is a failure of the run
-// rather than a verdict about it, and that is the one case this returns an
-// error for.
+// already say.
+//
+// Two cases are errors. An exit code without a readable envelope is a failure of
+// the run rather than a verdict about it. An envelope saying the session to
+// resume was not found is ErrSessionNotFound: no turn was run, so there is no
+// verdict to return.
 func (p *dialect) Parse(stdout, stderr []byte, code int) (agentic.Result, error) {
 	var env envelope
 	if err := json.Unmarshal(stdout, &env); err != nil || !env.completed() {
 		return agentic.Result{}, unreadable(stdout, stderr, code)
+	}
+	if env.StartupFailureReason == "resume_target_not_found" {
+		return agentic.Result{}, fmt.Errorf("%w: %s", agentic.ErrSessionNotFound, env.SessionID)
 	}
 
 	return agentic.Result{

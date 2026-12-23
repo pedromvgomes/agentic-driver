@@ -2,6 +2,7 @@ package agentic_test
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -245,5 +246,23 @@ func TestAnUnreadableLineIsYieldedRatherThanSkipped(t *testing.T) {
 	last := events[len(events)-1]
 	if last.Kind != agentic.EventKindResult || last.Result.Text != "done" {
 		t.Errorf("last event = %+v, want the terminal result", last)
+	}
+}
+
+// A provider reads a lost session from its stream, and the caller has to tell it
+// from an outage.
+func TestALostSessionEndsTheStreamAsItself(t *testing.T) {
+	fake := (&agentictest.Fake{Stdout: eventLines, Stderr: "stderr detail", ExitCode: 1}).Build(t)
+	d := driver(t, &stub{parseErr: fmt.Errorf("%w: abc", agentic.ErrSessionNotFound)}, fake)
+
+	events, err := collect(t, d, agentic.Request{Prompt: "hi"})
+	if !errors.Is(err, agentic.ErrSessionNotFound) || errors.Is(err, agentic.ErrProviderUnavailable) {
+		t.Fatalf("Stream = %v, want ErrSessionNotFound alone", err)
+	}
+	if !strings.Contains(err.Error(), "abc") || !strings.Contains(err.Error(), "stderr detail") {
+		t.Errorf("Stream = %v, want the provider's error and the stderr", err)
+	}
+	if len(events) != 0 {
+		t.Errorf("Stream yielded %+v before the error", events)
 	}
 }

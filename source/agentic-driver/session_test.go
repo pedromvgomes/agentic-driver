@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	agentic "go.pedromvgomes.dev/agentic-driver"
-	"go.pedromvgomes.dev/agentic-driver/claudecode"
 	"go.pedromvgomes.dev/agentic-driver/codex"
 )
 
@@ -67,14 +66,6 @@ func (u unread) Read([]byte) (int, error) {
 }
 
 func TestAProviderThatCannotSaveRefusesBothCalls(t *testing.T) {
-	claude, err := claudecode.New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	claudeOnPath, err := claudecode.NewOnPath()
-	if err != nil {
-		t.Fatal(err)
-	}
 	openai, err := codex.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -85,10 +76,8 @@ func TestAProviderThatCannotSaveRefusesBothCalls(t *testing.T) {
 	}
 
 	for name, p := range map[string]agentic.Provider{
-		"claudecode.Provider":     claude,
-		"claudecode.PathProvider": claudeOnPath,
-		"codex.Provider":          openai,
-		"codex.PathProvider":      openaiOnPath,
+		"codex.Provider":     openai,
+		"codex.PathProvider": openaiOnPath,
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newSessionDriver(t, p)
@@ -143,6 +132,24 @@ func TestTheSessionWorkDirResolvesAsARunsDoes(t *testing.T) {
 				t.Errorf("restore got %q %q, want %q", p.at.WorkDir, p.at.SessionID, tc.want)
 			}
 		})
+	}
+}
+
+func TestTheSessionBinaryIsTheOneARunStarts(t *testing.T) {
+	p := &savingStub{}
+	d := newSessionDriver(t, p, agentic.WithBinary("/pinned/agent"))
+
+	if _, err := d.SaveSession(t.Context(), "abc", "", io.Discard); err != nil {
+		t.Fatalf("SaveSession: %v", err)
+	}
+	if p.at.Binary != "/pinned/agent" {
+		t.Errorf("save got binary %q", p.at.Binary)
+	}
+	if _, err := d.RestoreSession(t.Context(), "", strings.NewReader("")); err != nil {
+		t.Fatalf("RestoreSession: %v", err)
+	}
+	if p.at.Binary != "/pinned/agent" {
+		t.Errorf("restore got binary %q", p.at.Binary)
 	}
 }
 

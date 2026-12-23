@@ -96,8 +96,8 @@ func TestStandInRefusesAnUnknownSession(t *testing.T) {
 	d := standInDriver(t, NewStandIn(t, store, Reply{Text: "kept"}))
 
 	_, err := d.Run(context.Background(), agentic.Request{Prompt: "one", SessionID: "absent"})
-	if !errors.Is(err, agentic.ErrProviderUnavailable) {
-		t.Fatalf("resume of an absent session: %v, want ErrProviderUnavailable", err)
+	if !errors.Is(err, agentic.ErrSessionNotFound) || errors.Is(err, agentic.ErrProviderUnavailable) {
+		t.Fatalf("resume of an absent session: %v, want ErrSessionNotFound alone", err)
 	}
 	if entries, err := os.ReadDir(store); err != nil || len(entries) != 0 {
 		t.Errorf("store holds %v (%v), want no session", entries, err)

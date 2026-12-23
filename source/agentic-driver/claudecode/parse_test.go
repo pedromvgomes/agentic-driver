@@ -371,3 +371,12 @@ func TestTheDialectNamesBothReasonsItCanRead(t *testing.T) {
 		}
 	}
 }
+
+// The envelope is also an error verdict with no answer, so reading it as one
+// drops the reason the run never started.
+func TestAResumeOfAMissingSessionIsSessionNotFound(t *testing.T) {
+	got, err := testProvider(t).Parse(golden(t, "missing-session.ndjson"), nil, 1)
+	if !errors.Is(err, agentic.ErrSessionNotFound) {
+		t.Fatalf("Parse = %+v, %v, want ErrSessionNotFound", got, err)
+	}
+}
