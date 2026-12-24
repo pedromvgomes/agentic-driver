@@ -19,11 +19,11 @@ claudecode does not implement it, and absent means unconstrained.
 ## Considered options
 
 **Put the answer on `Driver` instead, so it can account for the credential mode.** More
-honest-looking, and wrong here. `Isolated` hands codex a token in `OPENAI_API_KEY`, but a
-`CODEX_HOME` profile holding a session OUTRANKS that token — codex uses the session and
-never attempts the key. A driver reporting "isolated, therefore unbounded" would be
-answering for a profile it cannot see, and it would be most confidently wrong in exactly the
-configuration that is most dangerous. `Driver.MaxConcurrentRuns` therefore forwards the
+honest-looking, and wrong here. Whether an injected token wins over a session on disk is
+dialect: codex reads `CODEX_API_KEY` ahead of `auth.json` and does not read `OPENAI_API_KEY`
+at all. A driver reporting "isolated, therefore unbounded" would be relying on a precedence
+it does not know, and being wrong costs a broken login where being cautious costs a slower
+queue. `Driver.MaxConcurrentRuns` therefore forwards the
 provider's answer and adds nothing to it, the way `Driver.ResolveModel` does.
 
 **Give each concurrent run its own `WithConfigDir` holding a copy of the session.** The

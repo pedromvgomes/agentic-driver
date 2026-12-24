@@ -90,8 +90,8 @@ func TestBothConstructorsCarryTheConfigDir(t *testing.T) {
 	}
 }
 
-// CODEX_HOME redirects the profile the credential lives in, so an inherited
-// one is a rerouted identity. Under isolation nothing is inherited at all,
+// CODEX_HOME redirects the whole profile, so an inherited one hands the run
+// settings nobody nominated. Under isolation nothing is inherited at all,
 // which is what this asserts of the assembled environment rather than of the
 // deny list.
 func TestAnInheritedCodexHomeNeverReachesAnIsolatedChild(t *testing.T) {
@@ -105,8 +105,8 @@ func TestAnInheritedCodexHomeNeverReachesAnIsolatedChild(t *testing.T) {
 	if got, ok := env["CODEX_HOME"]; ok {
 		t.Errorf("CODEX_HOME = %q, want it absent from an isolated child", got)
 	}
-	if env["OPENAI_API_KEY"] != "token-abc" {
-		t.Errorf("OPENAI_API_KEY = %q, want the injected token", env["OPENAI_API_KEY"])
+	if env["CODEX_API_KEY"] != "token-abc" {
+		t.Errorf("CODEX_API_KEY = %q, want the injected token", env["CODEX_API_KEY"])
 	}
 }
 

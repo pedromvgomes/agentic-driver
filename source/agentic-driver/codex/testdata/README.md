@@ -3,8 +3,8 @@
 Every file here is the output a decoder has to survive, and its provenance decides
 how much it proves.
 
-**Captured** files are raw output from a real run of the pinned CLI (codex-cli
-`PinnedVersion`, see `codex/release.go`). They are the standard, because a fixture
+**Captured** files are raw output from a real run of codex-cli 0.153.4, except where
+the table names another build. They are the standard, because a fixture
 written to match a decoder proves only that the decoder matches itself.
 
 **Derived** files are built from wire tokens read out of a captured artifact, for an
@@ -27,6 +27,7 @@ capture the first time one is obtainable.
 | `tool-use.ndjson` | Captured — a run that shells out once (`cat`) and reports on the result. Each `command_execution` item arrives twice: `item.started` with no output, then `item.completed` with what the command printed. |
 | `turn-failed-model.ndjson` | Captured — a run naming a model codex has no metadata for. Codex falls back to default metadata and continues, but the API rejects the model outright; the 400 arrives the same way as `structured-invalid-schema.ndjson`'s. |
 | `usage-error.stderr` | Captured — `codex exec` invoked with a flag it does not recognize. Codex exits before ever producing a JSON stream. |
+| `blocked-retry-limit.ndjson` | Captured — codex-cli 0.180.0 against a local server that answers every request with `429` and a `rate_limit_exceeded` error, so the CLI's output is real and the refusal is scripted. The thread id is replaced. |
 | `blocked-exhausted.ndjson` | Derived — mirrors the envelope of `rejected-auth.ndjson`, with `turn.failed`'s `error.message` replaced by a ChatGPT-plan usage-limit phrase and no embedded status, which is the form the API uses when the transport never produces a status-bearing error document. |
 | `blocked-exhausted-status.ndjson` | Derived — the same five-then-five WebSocket-then-HTTPS retry shape as `rejected-auth.ndjson`, with every `401 Unauthorized` replaced by `429 Too Many Requests`. |
 | `blocked-exhausted-json.ndjson` | Derived — the same API error document shape as `structured-invalid-schema.ndjson` and `turn-failed-model.ndjson`, with `status: 400` replaced by `status: 429` and a usage-limit message. |

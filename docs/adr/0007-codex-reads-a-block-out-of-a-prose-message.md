@@ -26,8 +26,9 @@ it:
 1. The message parses as JSON with a top-level integer `status`. This is the API's own
    error document, quoted verbatim — the `status` is the status of the request that was
    refused, not English about it.
-2. The message contains `unexpected status <code>`. This is codex's transport layer
-   reporting the code it saw on the wire when no document came back to quote. The digits
+2. The message contains `unexpected status <code>`, or `last status: <code>` once codex
+   has spent its own retries. This is codex's transport layer reporting the code it saw on
+   the wire when no document came back to quote. The digits
    are the token; the sentence around them is scenery.
 
 A status recovered either way decides alone: 429 is `BlockExhausted`, 401 is
@@ -57,7 +58,8 @@ about what a 429 means. A caller that routes on either one routes the same way.
 
 ## Consequences
 
-`ResetsAt` is always zero. The exec stream carries a reset time in no form at all. The
+`ResetsAt` is always zero. The exec stream carries a reset time only as a phrase inside the
+usage-limit message, a local time that names no zone, and this dialect does not parse it. The
 rollout files under `$CODEX_HOME/sessions` do hold a `rate_limits` snapshot, but they are a
 different stream, written to disk rather than to stdout, and this dialect reads only what
 the run prints. `Reason` already says whether the block lifts on a clock, which is the part

@@ -9,8 +9,8 @@
 //
 //	go test -tags integration ./codex/ -v
 //
-// They exist because every fixture in testdata was captured from this CLI, and
-// a fixture is only worth what the claim that it still matches is worth.
+// They exist because the fixtures in testdata were captured from this CLI, and a
+// fixture is only worth what the claim that it still matches is worth.
 package codex
 
 import (
@@ -52,8 +52,8 @@ func integrationDriver(t *testing.T) *agentic.Driver {
 // requirePinnedVersion refuses to run these tests against any build but the
 // pinned one.
 //
-// Everything in testdata was captured from that build, and these tests are the
-// standing claim that the capture still matches. Run against a different
+// These tests are the standing claim that the pinned build still emits what
+// testdata holds, whichever build each fixture was captured from. Run against a different
 // version they answer a question nobody asked: a pass says some codex somewhere
 // emits something the decoder accepts, while the fixtures the rest of the suite
 // depends on go on describing a CLI nothing checked.
@@ -65,7 +65,7 @@ func requirePinnedVersion(t *testing.T, binary string) {
 		t.Skipf("cannot read the version of %s: %v", binary, err)
 	}
 
-	// `codex --version` prints "codex-cli 0.153.4". The version is taken as the
+	// `codex --version` prints "codex-cli <version>". The version is taken as the
 	// last field rather than by trimming a prefix, so a vendor that renames the
 	// product does not silently turn this into a skip.
 	fields := strings.Fields(string(out))
@@ -74,8 +74,8 @@ func requirePinnedVersion(t *testing.T, binary string) {
 	}
 	got := fields[len(fields)-1]
 	if got != PinnedVersion {
-		t.Skipf("codex on PATH is %s, the fixtures were captured from %s; "+
-			"run against the pinned build, or move the pin and re-capture testdata", got, PinnedVersion)
+		t.Skipf("codex on PATH is %s, the decoder is written against %s; "+
+			"run against the pinned build, or move the pin", got, PinnedVersion)
 	}
 }
 

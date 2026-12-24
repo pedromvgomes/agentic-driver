@@ -176,7 +176,8 @@ final word, and **Event** for one item of a stream. Codex has no envelope at all
 (`sandbox_mode` and `approval_policy`).
 Resolution: `Request.PermissionMode` is spelled in the **Provider**'s own vocabulary and
 each **Provider** maps it to the axis that actually constrains authority. For Codex that
-is `sandbox_mode`; `approval_policy` is left alone because `codex exec` never prompts.
+is `sandbox_mode`; `approval_policy` is always `never`, because a driven run has
+nobody to approve anything.
 
 **"Structured output"** — one word for two mechanisms that fail differently.
 Codex constrains the decoder itself: the final `agent_message` cannot be invalid JSON, but
@@ -196,10 +197,9 @@ directory rather than the operator's. `CODEX_HOME` names the whole Codex profile
 configuration AND `auth.json` — so the codex dialect sets that one variable and leaves
 `HOME` to `Driver.WithHome`.
 Resolution: the option means "the directory this run reads its own configuration from" in
-both. What differs is the credential. A Codex profile holding a session OUTRANKS the token
-**Isolated** injects as `OPENAI_API_KEY`: codex uses the session and never attempts the
-key. Pair a nominated profile that holds a session with **Ambient**, and **Isolated** with
-one that holds none.
+both. What differs is the credential. A session in a Codex profile authenticates an
+**Ambient** run. An **Isolated** run uses the token it was given, whatever session the
+profile holds.
 
 **"Tool allowlist"** — assumed to exist everywhere because Claude Code has one.
 Resolution: it is a **Capability**, not a given. Codex has no per-tool allowlist of any

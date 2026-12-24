@@ -187,18 +187,19 @@ func (d *decoder) Result() (agentic.Result, bool) {
 
 // statusInProse matches the status codex embeds in the message it prints when a
 // request comes back refused over the wire.
-var statusInProse = regexp.MustCompile(`unexpected status (\d+)`)
+var statusInProse = regexp.MustCompile(`(?:unexpected status|last status:) (\d+)`)
 
 // blocked reads a turn.failed message as a block, or nil.
 //
 // Codex has no field for the status: turn.failed carries a single message
 // string, so the status has to be recovered from inside it. It arrives in two
-// forms, tried in this order against codex-cli 0.153.4:
+// forms, tried in this order:
 //
 //  1. The message is the API's own error document, and a top-level `status`
 //     holds the integer.
 //  2. The message is codex's prose about a transport that gave up, and the
-//     status appears in it as "unexpected status 401".
+//     status appears in it as "unexpected status 401", or as "last status:
+//     429" once codex has spent its own retries.
 //
 // A status found either way decides alone, and one this does not model is NOT a
 // block: a 400 for an unsupported model or a malformed schema is a verdict about
@@ -213,8 +214,10 @@ var statusInProse = regexp.MustCompile(`unexpected status (\d+)`)
 // field and no other signal, and docs/adr/0007 sets out why that trade is worth
 // making here.
 //
-// ResetsAt is left zero. The exec stream carries no reset time in any form, and
-// Reason already says whether the block lifts on a clock at all.
+// ResetsAt is left zero. The only reset time the exec stream carries is a phrase
+// inside the usage-limit message ("try again at Dec 25th, 2026 12:00 PM"), a
+// local time that names no zone. Reason already says whether the block lifts on
+// a clock at all.
 func blocked(message string) *agentic.Block {
 	if status, ok := embeddedStatus(message); ok {
 		switch status {

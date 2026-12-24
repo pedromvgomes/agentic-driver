@@ -119,9 +119,8 @@ func WithVersion(v string) Option {
 // The directory carries the credential, not just settings: `codex exec` reads
 // its session from $CODEX_HOME/auth.json, which is why --ignore-user-config
 // still honours this variable. A nominated directory holding a session
-// therefore OUTRANKS the token Isolated injects as OPENAI_API_KEY — codex uses
-// the session and never attempts the key. Pair a config dir holding a session
-// with Ambient credentials, and Isolated with a directory that has none.
+// authenticates an Ambient run. An Isolated run uses the token it was given
+// instead: codex reads CODEX_API_KEY ahead of auth.json.
 //
 // Unlike claudecode's equivalent this does not also override HOME. There the
 // override exists because a Node program writes its cache beside its config;
@@ -291,7 +290,11 @@ func (p *dialect) StreamCommand(req agentic.Request) (agentic.Invocation, error)
 			"%w: this provider cannot define MCP servers for a codex run", agentic.ErrInvalidRequest)
 	}
 
-	args := []string{"exec", "--json", "--skip-git-repo-check"}
+	// Nobody is there to approve anything. Left to its default, codex tells the
+	// model it may ask to run a command outside the sandbox, and each request is
+	// refused at the cost of a turn. A profile that names an automatic reviewer
+	// is worse: the reviewer can grant one, and a read-only run writes.
+	args := []string{"exec", "--json", "--skip-git-repo-check", "-c", `approval_policy="never"`}
 	if req.Model != "" {
 		args = append(args, "--model", req.Model)
 	}
@@ -335,10 +338,9 @@ var sandboxModes = []string{"read-only", "workspace-write", "danger-full-access"
 // leaves the run with MORE authority than was asked for, and it fails silently,
 // because a run that was never narrowed still answers perfectly well.
 //
-// approval_policy is deliberately left alone. `codex exec` has nobody to prompt
-// and never blocks for approval — a sandbox denial comes back as the agent
-// reporting it could not act, on an otherwise successful turn — so setting a
-// policy here would be a knob with no meaning in this mode.
+// approval_policy is not a mode a caller picks: StreamCommand sets it to never
+// on every run. A sandbox denial comes back as the agent reporting it could not
+// act, on an otherwise successful turn.
 func (p *dialect) PermissionArgs(mode string, allowedTools []string) ([]string, error) {
 	if len(allowedTools) > 0 {
 		return nil, fmt.Errorf("%w: codex has no per-tool allowlist, so %s cannot be granted; restrict the run with a sandbox mode (%s)",
@@ -539,10 +541,14 @@ func (p *dialect) MaxConcurrentRuns() int { return 1 }
 
 // AuthEnv carries an OpenAI key.
 //
+// CODEX_API_KEY and not OPENAI_API_KEY: `codex exec` never reads the second, so
+// a token handed over in it leaves the run signed out, or signed in as whatever
+// session the profile holds.
+//
 // A different variable from claudecode's, which is the point of the vocabulary
 // being the provider's: nothing generic could have named it.
 func (p *dialect) AuthEnv(token string) map[string]string {
-	return map[string]string{"OPENAI_API_KEY": token}
+	return map[string]string{"CODEX_API_KEY": token}
 }
 
 // dialectEnv is the non-secret environment every codex run needs.
@@ -587,8 +593,8 @@ func (p *dialect) DenyEnv() []string {
 		"CODEX_API_KEY",
 	}
 	// CODEX_HOME redirects the whole profile, and the profile is where the
-	// credential lives: a session under it outranks the token AuthEnv injects,
-	// so an inherited value reroutes the run's identity outright.
+	// configuration lives, so an inherited value points the run at a provider
+	// and settings nobody nominated.
 	//
 	// It is denied only when this dialect does not set it. buildEnv scrubs the
 	// assembled environment, dialect variables included, so denying a variable

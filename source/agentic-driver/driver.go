@@ -267,11 +267,9 @@ func (d *Driver) ResolveModel(name string) string {
 // is nothing here for an absent one to fail at.
 //
 // The answer is the provider's and does not vary with the credential mode this
-// driver was built with. Isolated hands the CLI a token, but a token does not
-// always outrank what the CLI finds on disk — a codex profile holding a session
-// wins over the injected OPENAI_API_KEY — so a driver reporting "isolated,
-// therefore unbounded" would be answering for a configuration it cannot see.
-// The limit is what the credential the CLI actually resolves can bear.
+// driver was built with. Whether an injected token outranks what the CLI finds
+// on disk is dialect, so a driver reporting "isolated, therefore unbounded"
+// would be answering for a precedence it does not know.
 func (d *Driver) MaxConcurrentRuns() int {
 	limiter, ok := d.provider.(ConcurrencyLimiter)
 	if !ok {

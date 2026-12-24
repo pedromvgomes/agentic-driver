@@ -20,12 +20,12 @@ import (
 
 // PinnedVersion is the Codex build this package is written against.
 //
-// Every fixture in testdata was captured from it, and parse.go decodes the
-// event stream those fixtures hold. Codex ships often, so an unpinned CLI moves
+// parse.go decodes the event stream this build emits; testdata/README.md records
+// which build each fixture was captured from. Codex ships often, so an unpinned CLI moves
 // that schema between one run and the next; pinned, a schema change is a
 // failing decoder test at the bump rather than a parse failure on a user's
 // machine.
-const PinnedVersion = "0.153.4"
+const PinnedVersion = "0.180.0"
 
 // DefaultRegistryURL is the npm registry the pinned build is fetched from.
 //
@@ -56,6 +56,12 @@ const npmPackage = "@openai/codex"
 // listed so an operator can roll the pin back to a build whose digests were
 // captured at the time, which is what the retention policy keeps on disk for.
 var pinnedDigests = map[string]map[string]string{
+	"0.180.0": {
+		"darwin-arm64": "sha512-19IG8fNGmwNPqdkP9EusfDJKCP1iexr+WqpgUMSBD5fSstK25p4G+g4w43G1Mlu286PI+nFEDWyA1bjVSTxAJA==",
+		"darwin-x64":   "sha512-ActayWiZ1sOVQCZkZEMFzRB5eEYi8Baiesav+QLZSkwjH8ZTPMRVVM/9mRkHRXv0LYdsjYrEr8okKSPNiqmHCA==",
+		"linux-arm64":  "sha512-8biBqj5XLrjfB1PKB5/WlZjKUGhQ8koRBVi5CIRwg97ZXlcd039vizJ3gOfr/3z/0sUaI+9Rx8GVEtS+fsQ5sA==",
+		"linux-x64":    "sha512-J4NDVus5omTCK+onN+a8KFUcXmP2ddc3FB/FPikrGQfIU5eJyMZ/5gu5bvp49+9pbbvx2YwO6VDMqmT+arcyQg==",
+	},
 	"0.153.4": {
 		"darwin-arm64": "sha512-B1qhN3fa1ay0R0wGziXqgwSkB5icpYChNKHhtBHff/0UtSTC7z+l8aTtvMlGjH3E8HEvY3+njIJelM9CAAoVWg==",
 		"darwin-x64":   "sha512-vnSbbPzfoDZmmyzsxswsDDXQ06IVFBzkQU7/hroB3ji93Ok2utcsq8Psfk2tjF5r9mEx8RWFJhzuTGHG26/NDA==",
