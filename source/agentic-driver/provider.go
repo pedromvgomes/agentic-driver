@@ -30,6 +30,10 @@ type Provider interface {
 	// refusal arrives before a process is started rather than as a usage
 	// message on stderr.
 	//
+	// It does not see the credential mode. The arguments an isolated run adds
+	// come from Isolator, and the Driver puts them ahead of these, so a caller
+	// running the Invocation without the Driver gets none of them.
+	//
 	// It is the only argv builder. A provider that spelled one invocation for
 	// a streamed run and another for a batched one would have two dialects to
 	// keep in step, and the day they drift is the day Run and Stream answer
@@ -83,7 +87,13 @@ type Decoder interface {
 }
 
 // Isolator is optional: the provider can be handed a specific credential and
-// run in an environment built from a fixed list.
+// run in an environment built from a fixed list, with whatever arguments keep
+// it from loading configuration.
+//
+// An ambient run is the opposite on both counts: it inherits the parent's
+// environment and loads what the CLI loads for a person in the same directory.
+// What it finds there is the caller's responsibility, and the library neither
+// filters nor inspects it.
 //
 // Only the provider can know this vocabulary. That ANTHROPIC_CUSTOM_HEADERS can
 // carry an Authorization header and reroute billing outright is a fact about
@@ -100,6 +110,13 @@ type Isolator interface {
 
 	// AuthEnv renders a credential as the variables that carry it.
 	AuthEnv(token string) map[string]string
+
+	// IsolationArgs returns the arguments that keep the CLI from loading
+	// configuration, or none for a CLI that takes no such argument. The Driver
+	// puts them first in the argument list, ahead of everything StreamCommand
+	// returns, when its credentials are isolated, and leaves them off an
+	// ambient run.
+	IsolationArgs() []string
 }
 
 // ModelResolver is optional: the provider understands family aliases, so a
@@ -179,8 +196,8 @@ type SessionSaver interface {
 }
 
 // AgentDefiner is optional: the provider accepts a roster of subagents on the
-// command line, so a scripted run can delegate to one without the CLI reading
-// any configuration off disk.
+// command line, so a run that reads no configuration off disk can still
+// delegate to one.
 //
 // It is a capability and not a Request field a provider may ignore, for the
 // same reason resuming is: the failure of dropping it is silent. A run whose
@@ -194,8 +211,8 @@ type AgentDefiner interface {
 	AgentArgs(agents map[string]Agent) ([]string, error)
 }
 
-// Permitter is optional: the provider can be told what a scripted run may do
-// without reading a settings file.
+// Permitter is optional: the provider can be told on the command line what a
+// scripted run may do, which holds for a run that reads no settings file.
 //
 // Separate from AgentDefiner because the two are separately absent: a CLI may
 // take a roster and have no vocabulary for tool permissions, or the reverse.
@@ -486,7 +503,8 @@ type Request struct {
 	// force. Empty appends nothing. It requires a SystemPrompter.
 	SystemPrompt string
 	// Model names a model, or is empty for the driver's WithModel default and
-	// then the CLI's own. A provider implementing ModelResolver also accepts a
+	// then the CLI's own, which an ambient run may take from its
+	// configuration. A provider implementing ModelResolver also accepts a
 	// family alias such as "opus" here.
 	Model string
 	// MaxTurns bounds the agent loop, or is zero for the CLI's default. It
@@ -499,19 +517,19 @@ type Request struct {
 	// Agents is the roster of subagents the run may delegate to, keyed by the
 	// name it delegates by. It requires an AgentDefiner.
 	//
-	// A scripted run cannot rely on the agent definitions a repo has on disk:
-	// the same measure that makes a run safe to script — refusing to load
-	// settings files, where a key like apiKeyHelper outranks an injected
-	// credential — is what puts those definitions out of reach. Naming the
-	// roster in the request is how a caller supplies one anyway.
+	// An isolated run reads no configuration, so the agent definitions a repo
+	// has on disk are out of its reach and this roster is how a caller supplies
+	// one. An ambient run loads the definitions on disk as well.
 	Agents map[string]Agent
 	// AllowedTools restricts the run to these tools, spelled in the provider's
 	// own tool vocabulary. Empty leaves the CLI's own default in force, which
-	// is broader, not narrower. It requires a Permitter.
+	// is broader, not narrower. An ambient run also loads the permission rules
+	// of its configuration, which this list does not replace. It requires a
+	// Permitter.
 	AllowedTools []string
 	// PermissionMode decides how the run answers permission prompts, spelled in
-	// the provider's own vocabulary. Empty leaves the CLI's default. It
-	// requires a Permitter.
+	// the provider's own vocabulary. Empty leaves the CLI's default, which an
+	// ambient run may take from its configuration. It requires a Permitter.
 	//
 	// A mode that waives prompting outranks AllowedTools rather than combining
 	// with it, so the two together leave the allowlist as documentation. The
@@ -530,10 +548,11 @@ type Request struct {
 	// of letters, digits, underscores and hyphens. It requires an
 	// MCPConfigurer.
 	//
-	// These are the only servers a provider implementing MCPConfigurer loads.
-	// One defined in the working directory, in the CLI's settings or on the
-	// account is ignored, because a server is a command the CLI runs and a
-	// checkout under review may not name one.
+	// In an isolated run these are the only servers a provider implementing
+	// MCPConfigurer loads: one defined in the working directory, in the CLI's
+	// settings or on the account is ignored. An ambient run loads those too,
+	// and a server is a command the CLI runs, so a caller that does not trust
+	// the working directory runs isolated.
 	MCPServers map[string]MCPServer
 	// WorkDir is the working directory of the child process, or empty for the
 	// parent's.

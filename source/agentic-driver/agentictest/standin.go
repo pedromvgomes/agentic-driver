@@ -346,6 +346,9 @@ func (s *StandIn) DenyEnv() []string { return nil }
 // AuthEnv carries nothing: the stand-in needs no credential.
 func (s *StandIn) AuthEnv(string) map[string]string { return nil }
 
+// IsolationArgs adds nothing: the stand-in loads no configuration.
+func (s *StandIn) IsolationArgs() []string { return nil }
+
 // ResumeArgs adds nothing: StreamCommand reads the session id itself.
 func (s *StandIn) ResumeArgs(string) []string { return nil }
 

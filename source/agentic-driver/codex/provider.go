@@ -250,9 +250,8 @@ func (p *dialect) Descriptor() agentic.Descriptor {
 // --json is the only output mode. It is a stream, so there is no second
 // invocation for a batched run to drift away from this one.
 //
-// --skip-git-repo-check is on every invocation, the way claudecode opens every
-// argv with --setting-sources "". Without it codex refuses to start anywhere
-// but a git repository — "Not inside a trusted directory and
+// --skip-git-repo-check is on every invocation. Without it codex refuses to
+// start anywhere but a git repository — "Not inside a trusted directory and
 // --skip-git-repo-check was not specified" — which is a guardrail for a human
 // who may have opened the CLI in the wrong directory. `codex exec` has nobody
 // to warn, and where a scripted child runs is the caller's deliberate choice;
@@ -564,6 +563,10 @@ func (p *dialect) dialectEnv() map[string]string {
 	}
 	return env
 }
+
+// IsolationArgs adds nothing: the codex dialect passes no argument that
+// narrows what the CLI loads, in either credential mode.
+func (p *dialect) IsolationArgs() []string { return nil }
 
 // DenyEnv is every variable that can redirect Codex away from the key it was
 // handed.

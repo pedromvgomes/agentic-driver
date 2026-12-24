@@ -123,6 +123,8 @@ func (i *isolating) AuthEnv(token string) map[string]string {
 
 func (i *isolating) DenyEnv() []string { return i.deny }
 
+func (i *isolating) IsolationArgs() []string { return nil }
+
 func driver(t *testing.T, p agentic.Provider, f *agentictest.Fake, opts ...agentic.Option) *agentic.Driver {
 	t.Helper()
 

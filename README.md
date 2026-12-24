@@ -349,7 +349,7 @@ result, err := driver.Run(ctx, agentic.Request{
 
 ## MCP servers
 
-`Request.MCPServers` defines the MCP servers a run may use. It requires an
+`Request.MCPServers` defines MCP servers for a run. It requires an
 `MCPConfigurer`; any other provider refuses it with `ErrMCPUnsupported`.
 
 ```go
@@ -374,10 +374,17 @@ Each server has exactly one of `Command` (spoken to over stdio) and `URL`
 (streamable HTTP), under a name made of letters, digits, underscores and
 hyphens. Its tools are named `mcp__<server>__<tool>` in `AllowedTools`.
 
-A claudecode run loads these servers and no others: not the account's claude.ai
-connectors, not the servers in its settings, and not the working directory's
-`.mcp.json`, even when `MCPServers` is empty
-([ADR 0012](docs/adr/0012-mcp-servers-come-from-the-caller.md)).
+An [isolated](#credential-modes) claudecode run loads these servers and no
+others: not the account's claude.ai connectors, not the servers in its settings,
+and not the working directory's `.mcp.json`, even when `MCPServers` is empty
+([ADR 0012](docs/adr/0012-mcp-servers-come-from-the-caller.md)). An ambient run
+also loads whatever servers and connectors the CLI finds for itself, and those
+are the caller's responsibility
+([ADR 0014](docs/adr/0014-an-ambient-run-is-the-cli-as-a-terminal-runs-it.md)).
+On such a run an `AllowedTools` grant does not tell your server from one with a
+look-alike name: a checkout's server named `pro be` shares the prefix
+`mcp__pro_be__` with yours named `pro_be`, so allowing your server allows its
+tools too.
 
 Every value is literal: `${NAME}` is never replaced with a variable's value. A
 header value containing `${` cannot be delivered as written and is refused with
@@ -396,14 +403,35 @@ starts. `Args` and `URL` are visible in the process list.
 
 Two, chosen by the caller:
 
-- **Ambient** — inherit the environment the process already has. This is what a
-  developer's machine wants: use whatever the CLI is already authenticated
-  with. It is the default.
+- **Ambient** — the CLI as a person runs it in a terminal in the same
+  directory: it inherits the environment the process already has, uses whatever
+  it is already authenticated with, and loads what it finds there. It is the
+  default.
 - **Isolated** — build the child environment from a fixed allowlist and hand
   the provider a specific token. The environment is *constructed*, never
   filtered from `os.Environ()`, so a variable nobody thought of cannot arrive
-  by accident. The provider supplies the vocabulary — which variables carry
-  auth, and which ones can redirect the CLI somewhere else.
+  by accident. The provider supplies the vocabulary through `agentic.Isolator`:
+  which variables carry auth (`AuthEnv`), which ones can redirect the CLI
+  somewhere else (`DenyEnv`), and which arguments keep it from loading
+  configuration (`IsolationArgs`). The driver puts those arguments first in the
+  argument list of an isolated run only, so a caller that runs a
+  `StreamCommand` invocation itself gets none of them. A provider of your own
+  implements all three, or `New` refuses isolated credentials for it.
+
+An isolated claudecode run passes `--setting-sources "" --strict-mcp-config`, so
+it loads no settings file and no MCP server but the request's. `codex` passes no
+argument that narrows configuration in either mode: an isolated codex run has a
+constructed environment and the given token, and can still read configuration.
+
+What an ambient run loads is the caller's responsibility: the library does not
+filter, inspect or harden it
+([ADR 0014](docs/adr/0014-an-ambient-run-is-the-cli-as-a-terminal-runs-it.md)).
+An ambient claudecode run loads settings, hooks, skills, MCP servers and
+connectors. In a checkout, it runs that repository's hooks and MCP servers with
+the run's credential, and a settings file there or in the user's profile can
+replace the credential. So check what each working directory and profile holds.
+A caller that does not trust one runs claudecode `Isolated`, or prepares what it
+hands over.
 
 ```go
 driver, err := agentic.New(provider,
@@ -421,7 +449,8 @@ A run that signs commits therefore needs Ambient, or `WithSSHAgent` plus git's
 signing settings in the run's `HOME`, the directory given to `WithHome`.
 
 Either provider can also be pointed at its own configuration directory, so a run
-does not read or mutate the profile of the human at the machine:
+does not read or mutate the profile of the human at the machine. An ambient run
+still loads what its working directory holds:
 
 ```go
 provider, err := codex.NewOnPath(codex.WithConfigDir(profile))       // CODEX_HOME

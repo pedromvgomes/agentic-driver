@@ -5,7 +5,7 @@ environment: settings, skills, commands, agents, hooks, MCP servers and connecto
 passes no flag that narrows this. An Isolated run reads no configuration.
 
 What an Ambient run finds is the caller's responsibility. The library does not inspect, filter or
-harden it, and a review finding that asks it to is out of scope. A caller that does not trust a
+harden it. A caller that does not trust a
 working directory or a profile runs Isolated, or prepares what it hands over.
 
 ## Considered Options

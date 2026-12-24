@@ -58,3 +58,4 @@ Run from `source/agentic-driver`, the only directory with a `go.mod`.
 - Compare `agentic.Result` with `==` (it carries a `json.RawMessage`); use `reflect.DeepEqual`.
 - Commit secrets, tokens, or captured CLI output that embeds real credentials.
 - Run `go test -tags integration ./...` as part of an automated check — it drives real, billed CLIs.
+- Filter, inspect or harden what an ambient run loads. It is the caller's responsibility (ADR 0014).

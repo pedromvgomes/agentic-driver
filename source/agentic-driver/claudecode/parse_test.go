@@ -186,27 +186,6 @@ func TestCommandRefusesAnEmptyPrompt(t *testing.T) {
 	}
 }
 
-// The flag takes an EMPTY argument, and it must come first: a later positional
-// could otherwise shadow it, and a settings file's apiKeyHelper outranks any
-// injected credential while being invisible to the environment.
-func TestEveryInvocationRefusesToLoadSettings(t *testing.T) {
-	p := testProvider(t)
-
-	for name, build := range map[string]func(agentic.Request) (agentic.Invocation, error){
-		"StreamCommand": p.StreamCommand,
-	} {
-		t.Run(name, func(t *testing.T) {
-			inv, err := build(agentic.Request{Prompt: "hi"})
-			if err != nil {
-				t.Fatalf("%s: %v", name, err)
-			}
-			if len(inv.Args) < 2 || inv.Args[0] != "--setting-sources" || inv.Args[1] != "" {
-				t.Errorf("argv starts %q, want --setting-sources with an empty argument first", inv.Args)
-			}
-		})
-	}
-}
-
 func TestOptionalRequestFieldsAreFlagsOnlyWhenSet(t *testing.T) {
 	p := testProvider(t)
 

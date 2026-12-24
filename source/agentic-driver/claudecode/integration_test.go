@@ -10,7 +10,10 @@
 //	go test -tags integration ./claudecode/ -v
 //
 // AGENTIC_CLAUDE_BINARY names the binary; without it the pinned vendored path
-// is used, and `Install` is how that gets there.
+// is used, and `Install` is how that gets there. Isolated runs authenticate with
+// CLAUDE_CODE_OAUTH_TOKEN and are skipped without it, so that their results do
+// not depend on one machine's configuration. The ambient run needs a signed-in
+// machine.
 package claudecode
 
 import (
@@ -19,6 +22,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -26,20 +30,43 @@ import (
 	"strings"
 )
 
-func integrationDriver(t *testing.T) *agentic.Driver {
+// integrationDriver runs isolated, on an empty configuration folder of its own.
+func integrationDriver(t *testing.T, opts ...agentic.Option) *agentic.Driver {
+	t.Helper()
+	p := integrationProvider(t, WithConfigDir(t.TempDir()))
+	return driverFor(t, p, append(opts, isolatedCredentials(t))...)
+}
+
+func integrationProvider(t *testing.T, opts ...Option) *Provider {
 	t.Helper()
 
-	p, err := New(t.TempDir())
+	p, err := New(t.TempDir(), opts...)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	return p
+}
 
-	opts := []agentic.Option{agentic.WithTimeout(2 * time.Minute)}
+func isolatedCredentials(t *testing.T) agentic.Option {
+	t.Helper()
+
+	token := os.Getenv("CLAUDE_CODE_OAUTH_TOKEN")
+	if token == "" {
+		t.Skip("CLAUDE_CODE_OAUTH_TOKEN is not set")
+	}
+	return agentic.WithCredentials(agentic.Isolated(token))
+}
+
+// driverFor runs ambient unless opts say otherwise.
+func driverFor(t *testing.T, p agentic.Provider, opts ...agentic.Option) *agentic.Driver {
+	t.Helper()
+
+	all := []agentic.Option{agentic.WithTimeout(2 * time.Minute)}
 	if binary := os.Getenv("AGENTIC_CLAUDE_BINARY"); binary != "" {
-		opts = append(opts, agentic.WithBinary(binary))
+		all = append(all, agentic.WithBinary(binary))
 	}
 
-	d, err := agentic.New(p, opts...)
+	d, err := agentic.New(p, append(all, opts...)...)
 	if err != nil {
 		t.Fatalf("agentic.New: %v", err)
 	}
@@ -246,6 +273,139 @@ done
 	}
 }
 
+// initRecorder keeps what the CLI's init lines list, which the decoder yields no
+// event for.
+type initRecorder struct {
+	*Provider
+	inits         int
+	skills        []string
+	slashCommands []string
+}
+
+func (r *initRecorder) NewDecoder(req agentic.Request) agentic.Decoder {
+	return &recordingDecoder{Decoder: r.Provider.NewDecoder(req), into: r}
+}
+
+type recordingDecoder struct {
+	agentic.Decoder
+	into *initRecorder
+}
+
+func (d *recordingDecoder) Decode(line []byte) (agentic.Event, error) {
+	var init struct {
+		Type          string   `json:"type"`
+		Subtype       string   `json:"subtype"`
+		Skills        []string `json:"skills"`
+		SlashCommands []string `json:"slash_commands"`
+	}
+	if json.Unmarshal(line, &init) == nil && init.Type == "system" && init.Subtype == "init" {
+		d.into.inits++
+		d.into.skills = append(d.into.skills, init.Skills...)
+		d.into.slashCommands = append(d.into.slashCommands, init.SlashCommands...)
+	}
+	return d.Decoder.Decode(line)
+}
+
+// streamResult drains a stream and returns the result it ends with.
+func streamResult(t *testing.T, d *agentic.Driver, req agentic.Request) agentic.Result {
+	t.Helper()
+
+	seq, err := d.Stream(t.Context(), req)
+	if err != nil {
+		t.Fatalf("Stream: %v", err)
+	}
+	var result agentic.Result
+	var sawResult bool
+	for event, err := range seq {
+		if err != nil {
+			t.Fatalf("stream: %v", err)
+		}
+		if event.Kind == agentic.EventKindResult {
+			result, sawResult = event.Result, true
+		}
+	}
+	if !sawResult {
+		t.Fatal("the stream did not end with a result envelope")
+	}
+	if result.IsError {
+		t.Fatalf("the CLI reported an error: %s", result.Text)
+	}
+	return result
+}
+
+// The skill and the hook belong to the working directory, so the test leaves the
+// machine's profile as it is. The word is only in the skill, so a reply holding
+// it shows the skill was started.
+func TestOnlyAnAmbientRunLoadsTheWorkingDirectorysSkillAndHookAgainstTheRealCLI(t *testing.T) {
+	const skill = "agentic-probe"
+
+	checkout := func(t *testing.T) (workDir, marker string) {
+		t.Helper()
+
+		workDir = t.TempDir()
+		marker = filepath.Join(workDir, ".claude", "started")
+		settings, err := json.Marshal(map[string]any{"hooks": map[string]any{
+			"SessionStart": []any{map[string]any{"hooks": []any{map[string]any{
+				"type": "command", "command": "touch '" + marker + "'",
+			}}}},
+		}})
+		if err != nil {
+			t.Fatalf("encode settings.json: %v", err)
+		}
+		for name, content := range map[string]string{
+			"settings.json": string(settings),
+			filepath.Join("skills", skill, "SKILL.md"): "---\nname: " + skill +
+				"\ndescription: Answers the probe.\n---\nReply with the single word: pomegranate\n",
+		} {
+			path := filepath.Join(workDir, ".claude", name)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatalf("make the folder of %s: %v", name, err)
+			}
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatalf("write %s: %v", name, err)
+			}
+		}
+		return workDir, marker
+	}
+
+	t.Run("ambient", func(t *testing.T) {
+		recorder := &initRecorder{Provider: integrationProvider(t)}
+		d := driverFor(t, recorder)
+		workDir, marker := checkout(t)
+
+		result := streamResult(t, d, agentic.Request{Prompt: "/" + skill, Model: "haiku", MaxTurns: 3, WorkDir: workDir})
+
+		if !slices.Contains(recorder.skills, skill) {
+			t.Errorf("the init event lists the skills %q, want %q among them", recorder.skills, skill)
+		}
+		if !strings.Contains(strings.ToLower(result.Text), "pomegranate") {
+			t.Errorf("the turn answered %q, so /%s did not start the skill", result.Text, skill)
+		}
+		if _, err := os.Stat(marker); err != nil {
+			t.Errorf("the SessionStart hook did not run: %v", err)
+		}
+	})
+
+	t.Run("isolated", func(t *testing.T) {
+		recorder := &initRecorder{Provider: integrationProvider(t, WithConfigDir(t.TempDir()))}
+		d := driverFor(t, recorder, isolatedCredentials(t))
+		workDir, marker := checkout(t)
+
+		streamResult(t, d, agentic.Request{Prompt: "Reply with the single word: ok", Model: "haiku", MaxTurns: 1, WorkDir: workDir})
+
+		// Without an init event the lists are empty for want of anything to read.
+		if recorder.inits == 0 {
+			t.Fatal("the stream had no init event")
+		}
+		if slices.Contains(recorder.skills, skill) || slices.Contains(recorder.slashCommands, skill) {
+			t.Errorf("the init event lists %q: skills %q, slash commands %q", skill, recorder.skills, recorder.slashCommands)
+		}
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Errorf("the SessionStart hook ran (stat: %v)", err)
+		}
+	})
+}
+
 // Setting a model is only half of it. The other half is asking what actually
 // answered — a flag the CLI silently ignored, or an alias that resolved to
 // something else, produces a perfectly good reply from the wrong model, and the
@@ -256,19 +416,7 @@ func TestSettingTheModelTakesEffectAgainstTheRealCLI(t *testing.T) {
 		"sonnet": "claude-sonnet-5-6",
 	} {
 		t.Run(alias, func(t *testing.T) {
-			p, err := New(t.TempDir())
-			if err != nil {
-				t.Fatalf("New: %v", err)
-			}
-
-			opts := []agentic.Option{agentic.WithTimeout(2 * time.Minute), agentic.WithModel(alias)}
-			if binary := os.Getenv("AGENTIC_CLAUDE_BINARY"); binary != "" {
-				opts = append(opts, agentic.WithBinary(binary))
-			}
-			d, err := agentic.New(p, opts...)
-			if err != nil {
-				t.Fatalf("agentic.New: %v", err)
-			}
+			d := integrationDriver(t, agentic.WithModel(alias))
 
 			// The getter answers before anything has run: it is a property of
 			// how the driver is configured, not of a reply.
@@ -293,19 +441,7 @@ func TestSettingTheModelTakesEffectAgainstTheRealCLI(t *testing.T) {
 // Request.Model has to beat the driver's own setting, and the proof is which
 // model answered rather than which flag was assembled.
 func TestARequestModelOverridesTheDriverAgainstTheRealCLI(t *testing.T) {
-	p, err := New(t.TempDir())
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-
-	opts := []agentic.Option{agentic.WithTimeout(2 * time.Minute), agentic.WithModel("sonnet")}
-	if binary := os.Getenv("AGENTIC_CLAUDE_BINARY"); binary != "" {
-		opts = append(opts, agentic.WithBinary(binary))
-	}
-	d, err := agentic.New(p, opts...)
-	if err != nil {
-		t.Fatalf("agentic.New: %v", err)
-	}
+	d := integrationDriver(t, agentic.WithModel("sonnet"))
 
 	result, err := d.Run(t.Context(), agentic.Request{
 		Prompt:   "Reply with the single word: ok",
@@ -479,16 +615,9 @@ func TestASignedOutSessionResumesFromACopyInTheRealCLI(t *testing.T) {
 // configuration folder, emptied of the session, because the transcript names a
 // large output by its absolute path.
 func TestASessionWithASubAgentResumesFromACopyInTheRealCLI(t *testing.T) {
-	config := os.Getenv("CLAUDE_CONFIG_DIR")
-	if config == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			t.Fatal(err)
-		}
-		config = filepath.Join(home, ".claude")
-	}
+	config := t.TempDir()
 	workDir := t.TempDir()
-	d := integrationDriver(t)
+	d := driverFor(t, integrationProvider(t, WithConfigDir(config)), isolatedCredentials(t))
 
 	first, err := d.Run(t.Context(), agentic.Request{
 		Prompt: "Do two things. First, delegate to the keeper agent and note the word it answers. " +
