@@ -209,18 +209,19 @@ func TestNoPermissionModeAddsNoFlags(t *testing.T) {
 	}
 }
 
-// approval_policy is deliberately absent: `codex exec` has nobody to prompt and
-// never blocks for approval, so setting one would be a knob with no meaning in
-// this mode.
-func TestTheInvocationDoesNotSetAnApprovalPolicy(t *testing.T) {
-	inv, err := onPath(t).StreamCommand(agentic.Request{Prompt: "hi", PermissionMode: "read-only"})
-	if err != nil {
-		t.Fatalf("StreamCommand: %v", err)
-	}
+// Without it codex offers the model a way out of the sandbox, and a profile that
+// names an automatic reviewer can grant it. It is on every run, because a caller
+// that names no sandbox mode has nobody to ask either.
+func TestEveryInvocationForbidsAskingForApproval(t *testing.T) {
+	for _, mode := range append([]string{""}, sandboxModes...) {
+		inv, err := onPath(t).StreamCommand(agentic.Request{Prompt: "hi", PermissionMode: mode})
+		if err != nil {
+			t.Fatalf("StreamCommand: %v", err)
+		}
 
-	for _, arg := range inv.Args {
-		if strings.Contains(arg, "approval_policy") {
-			t.Errorf("argv = %q, want no approval policy", inv.Args)
+		i := slices.Index(inv.Args, "-c")
+		if i < 0 || i+1 >= len(inv.Args) || inv.Args[i+1] != `approval_policy="never"` {
+			t.Errorf("mode %q: argv = %q, want -c approval_policy=\"never\"", mode, inv.Args)
 		}
 	}
 }
@@ -280,7 +281,7 @@ func ranFake(t *testing.T, req agentic.Request) *agentictest.Fake {
 func TestEveryExecInvocationSkipsTheGitRepositoryCheck(t *testing.T) {
 	requests := map[string]agentic.Request{
 		"a bare prompt":  {Prompt: "hi"},
-		"a model":        {Prompt: "hi", Model: "gpt-5.6-sol"},
+		"a model":        {Prompt: "hi", Model: "gpt-6.2-sol"},
 		"a sandbox mode": {Prompt: "hi", PermissionMode: "read-only"},
 		"a schema":       {Prompt: "hi", Schema: json.RawMessage(`{"type":"object"}`)},
 	}

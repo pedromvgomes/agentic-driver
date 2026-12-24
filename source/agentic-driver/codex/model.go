@@ -21,11 +21,15 @@ package codex
 //
 // This table is the one place a version number appears for this dialect. Adding
 // a family here is how a new one becomes available; nothing else needs to know.
+//
+// gpt-5.4-mini is absent from the pinned CLI's own catalog, so codex runs it on
+// fallback metadata and says so in a warning item. OpenAI serves it to an API
+// key and refuses it to a ChatGPT login.
 var modelAliases = map[string]string{
-	"astra": "gpt-6-astra",
-	"sol":   "gpt-5.6-sol",
-	"terra": "gpt-5.6-terra",
-	"luna":  "gpt-5.6-luna",
+	"astra": "gpt-6.3-astra",
+	"sol":   "gpt-6.2-sol",
+	"terra": "gpt-6.1-terra",
+	"luna":  "gpt-6-luna",
 	"mini":  "gpt-5.4-mini",
 }
 

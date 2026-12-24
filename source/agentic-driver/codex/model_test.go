@@ -15,10 +15,10 @@ func TestAFamilyAliasResolvesToAConcreteModel(t *testing.T) {
 	p := onPath(t)
 
 	for alias, want := range map[string]string{
-		"astra": "gpt-6-astra",
-		"sol":   "gpt-5.6-sol",
-		"terra": "gpt-5.6-terra",
-		"luna":  "gpt-5.6-luna",
+		"astra": "gpt-6.3-astra",
+		"sol":   "gpt-6.2-sol",
+		"terra": "gpt-6.1-terra",
+		"luna":  "gpt-6-luna",
 		"mini":  "gpt-5.4-mini",
 	} {
 		if got := p.ResolveModel(alias); got != want {
@@ -33,7 +33,7 @@ func TestAFamilyAliasResolvesToAConcreteModel(t *testing.T) {
 func TestAnUnknownModelIsPassedThroughUntouched(t *testing.T) {
 	p := onPath(t)
 
-	for _, name := range []string{"gpt-6-astra", "gpt-5.5", "a-family-that-does-not-exist-yet", ""} {
+	for _, name := range []string{"gpt-6.3-astra", "gpt-5.5", "a-family-that-does-not-exist-yet", ""} {
 		if got := p.ResolveModel(name); got != name {
 			t.Errorf("ResolveModel(%q) = %q, want it unchanged", name, got)
 		}
@@ -69,7 +69,7 @@ func TestAnAliasReachesTheChildAsAConcreteModel(t *testing.T) {
 	if i < 0 || i+1 >= len(args) {
 		t.Fatalf("the child was run as %q, want a --model flag", args)
 	}
-	if args[i+1] != "gpt-5.6-sol" {
+	if args[i+1] != "gpt-6.2-sol" {
 		t.Errorf("--model = %q, want the alias resolved to a concrete build", args[i+1])
 	}
 }

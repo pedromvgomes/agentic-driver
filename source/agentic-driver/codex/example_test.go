@@ -20,7 +20,7 @@ func ExamplePathProvider_ResolveModel() {
 	fmt.Println(provider.ResolveModel("mini"))
 	fmt.Println(provider.ResolveModel("gpt-5.5"))
 	// Output:
-	// gpt-6-astra
+	// gpt-6.3-astra
 	// gpt-5.4-mini
 	// gpt-5.5
 }

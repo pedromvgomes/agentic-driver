@@ -340,19 +340,20 @@ func TestASpentAllowanceNamedOnlyInProseIsABlock(t *testing.T) {
 	if !got.IsError {
 		t.Error("a blocked run is not a successful verdict")
 	}
-	// The stream carries no reset time in any form, and inventing one would send
+	// The stream carries no reset time in a field, and inventing one would send
 	// a caller back to a provider that is still blocked.
 	if !got.Blocked.ResetsAt.IsZero() {
 		t.Errorf("ResetsAt = %v, want zero", got.Blocked.ResetsAt)
 	}
 }
 
-// A 429 reaches the message in two shapes — codex's prose about a transport
-// that gave up, and the API's own error document quoted verbatim — and both
-// are the same spent allowance.
-func TestAnEmbeddedStatusIsReadInEitherShape(t *testing.T) {
+// A 429 reaches the message as codex's prose about a transport that gave up, in
+// either of its two wordings, and as the API's own error document quoted
+// verbatim. All of them are the same spent allowance.
+func TestAnEmbeddedStatusIsReadInEveryShape(t *testing.T) {
 	for _, tc := range []struct{ name, fixture string }{
 		{"the transport's prose", "blocked-exhausted-status.ndjson"},
+		{"the prose of a spent retry budget", "blocked-retry-limit.ndjson"},
 		{"the API's error document", "blocked-exhausted-json.ndjson"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

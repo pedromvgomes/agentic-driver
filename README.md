@@ -112,11 +112,11 @@ its own vendor's family names:
 
 | codex alias | resolves to |
 | --- | --- |
-| `astra` | `gpt-6-astra` |
-| `sol` | `gpt-5.6-sol` |
-| `terra` | `gpt-5.6-terra` |
-| `luna` | `gpt-5.6-luna` |
-| `mini` | `gpt-5.4-mini` |
+| `astra` | `gpt-6.3-astra` |
+| `sol` | `gpt-6.2-sol` |
+| `terra` | `gpt-6.1-terra` |
+| `luna` | `gpt-6-luna` |
+| `mini` | `gpt-5.4-mini` (needs an API key; a ChatGPT login is refused) |
 
 There is deliberately no vocabulary shared between the two. A `sonnet` that also
 meant something on codex would have this library assert that one vendor's model
@@ -422,6 +422,9 @@ An isolated claudecode run passes `--setting-sources "" --strict-mcp-config`, so
 it loads no settings file and no MCP server but the request's. `codex` passes no
 argument that narrows configuration in either mode: an isolated codex run has a
 constructed environment and the given token, and can still read configuration.
+Every codex run sets `approval_policy="never"`, over whatever the profile says:
+nobody is there to approve a command, and an automatic reviewer could otherwise
+let one write outside the sandbox the request named.
 
 What an ambient run loads is the caller's responsibility: the library does not
 filter, inspect or harden it
@@ -457,11 +460,9 @@ provider, err := codex.NewOnPath(codex.WithConfigDir(profile))       // CODEX_HO
 provider, err := claudecode.NewOnPath(claudecode.WithConfigDir(dir)) // CLAUDE_CONFIG_DIR
 ```
 
-For Codex that directory carries the credential as well as the settings: a
-profile holding an `auth.json` session outranks the token `Isolated` injects,
-and the key is never attempted. Nominate a profile with a session when the run
-should authenticate as that account, and pair `Isolated` with one that has
-none.
+For Codex that directory carries the credential as well as the settings: an
+ambient run authenticates with the `auth.json` session it holds. An isolated run
+uses the token `Isolated` was given, whatever session the profile holds.
 
 ## Falling back to another provider
 
@@ -497,9 +498,11 @@ reasons := driver.DetectableBlocks() // nil means nothing is claimed
   and the HTTP status in `api_error_status` — so the status is the whole signal.
 - **codex** implements it and names both reasons too, from less. Its terminal `turn.failed`
   carries one prose message, so the status is recovered from inside it — the API's own JSON
-  error document, or codex's `unexpected status <code>` — and only when neither is present
+  error document, or codex's `unexpected status <code>` or `last status: <code>` — and only when neither is present
   does a `usage limit` phrase decide. `ResetsAt` is always zero; see
   [ADR 0007](docs/adr/0007-codex-reads-a-block-out-of-a-prose-message.md).
+  With no credential at all the CLI exits before it starts a turn, which is an outage
+  (`ErrProviderUnavailable`) and not a block.
 
 Ask rather than assume: the two answer alike today and a dialect that cannot read a reason
 looks identical to one that can, right up to the night a window runs out, when the run comes
@@ -533,10 +536,8 @@ single-use refresh token is in every copy, so the first refresh invalidates the
 rest. Only genuinely separate logins run concurrently — one driver each. See
 [ADR 0005](docs/adr/0005-concurrency-is-a-property-of-the-credential.md).
 
-The answer is the provider's and does not change with the credential mode.
-`Isolated` injects a token, but a Codex profile holding a session outranks it, so
-a driver claiming "isolated, therefore unbounded" would be answering for a
-profile it cannot see.
+The answer is the provider's and does not change with the credential mode: which
+credential the CLI resolves is dialect, and the driver does not guess at it.
 
 `DetectableBlocks` and `MaxConcurrentRuns` exist because those two capabilities
 are worth asking about often enough to earn a convenience accessor; most are
