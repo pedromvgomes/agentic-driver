@@ -141,6 +141,16 @@ by itself.
 One decoded item from a run, projected onto the provider-neutral `EventKind` vocabulary.
 The raw line is carried alongside for a caller that wants a **Provider**'s own detail.
 
+**Main agent**:
+The agent the request was given to. The **Result** is its answer, and never a **Sub-agent**'s.
+_Avoid_: parent (a **Sub-agent** can be one too), root agent.
+
+**Sub-agent**:
+An agent started inside a run, by the **Main agent** or by another sub-agent, to do part of the
+work. An **Event** names the sub-agent it came from wherever the **Provider** says which one that
+is. Only a request that asks for a sub-agent's text is sure to receive all of it.
+_Avoid_: task, thread, worker (each is one CLI's own word, and covers other things there).
+
 **Decoder**:
 A per-run, stateful object that consumes the lines of one run and produces **Event**s and,
 at the end, the **Result**. Stateful because a **Result** is a fold over the whole run, not
