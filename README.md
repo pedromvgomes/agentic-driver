@@ -381,6 +381,10 @@ and not the working directory's `.mcp.json`, even when `MCPServers` is empty
 also loads whatever servers and connectors the CLI finds for itself, and those
 are the caller's responsibility
 ([ADR 0014](docs/adr/0014-an-ambient-run-is-the-cli-as-a-terminal-runs-it.md)).
+On such a run an `AllowedTools` grant does not tell your server from one with a
+look-alike name: a checkout's server named `pro be` shares the prefix
+`mcp__pro_be__` with yours named `pro_be`, so allowing your server allows its
+tools too.
 
 Every value is literal: `${NAME}` is never replaced with a variable's value. A
 header value containing `${` cannot be delivered as written and is refused with
