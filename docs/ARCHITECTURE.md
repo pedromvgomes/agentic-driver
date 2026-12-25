@@ -69,6 +69,8 @@ run. Every other interface there is a **Capability**: `Pinner`, `Installer`, `Is
 - **Invariant:** only the provider reads or writes the format of a saved session. (ADR 0013)
 - **Invariant:** `agentictest.StandIn` accepts every `Request` field `claudecode` accepts.
   (`.agentic-toolkit/definitions/rules/stand-in-accepts-claudecode-request-fields.md`)
+- **Invariant:** a Go library has no mirror repository. Its source repository serves it, through
+  `vipengele/go-vanity`.
 
 ## Boundaries
 

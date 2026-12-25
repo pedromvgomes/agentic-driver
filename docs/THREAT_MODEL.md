@@ -118,6 +118,7 @@ other accounts. This covers both CLIs: the folders they are installed in and the
 | A release is allowed by a commit status that any workflow with `statuses: write` could write | the check stops a release of code nobody ran, not a deliberate one (ADR 0010, "takes a vanity path") | whoever can write that status could release by other means |
 | The owner's own tools run at moving versions in CI | their owner is this repository's owner | that stays true, and every third-party action or download is pinned |
 | Dependabot's minor and patch updates merge without a person reading them | the waiting period and the checks stand in front | both stay in place, and a major update needs a person |
+| Once added, a dependency is trusted in every job, its install scripts included, even where a job publishes or signs | adding a dependency means vetting it | it was vetted when it was added |
 
 ## Out of scope
 
