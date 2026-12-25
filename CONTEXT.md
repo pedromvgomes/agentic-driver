@@ -61,7 +61,8 @@ default. What it finds there is the caller's responsibility.
 
 **Isolated**:
 A run that gets an environment built for it, the token the caller gave and what the request
-names, and reads no configuration of the machine, the user or the repository.
+names. With `claudecode` it reads no configuration of the machine, the user or the repository. With
+`codex` it can still read the user's configuration and saved logins.
 _Avoid_: sandboxed (a sandbox restricts what the agent may do, not what it loads).
 
 ### Outcomes
