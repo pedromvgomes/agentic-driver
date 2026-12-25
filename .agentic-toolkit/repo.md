@@ -29,6 +29,7 @@ Run from `source/agentic-driver`, the only directory with a `go.mod`.
 - `codex/` — the Codex CLI dialect. `codex.New` vendors a pinned binary on darwin/linux; `codex.NewOnPath` runs whichever is on PATH (Windows always uses this). Declares no `Resumer`, `SessionSaver`, `SystemPrompter`, `MCPConfigurer`, `TurnLimiter`, `AgentDefiner`, `Installer`, or `Disallower` (codex's nearest analogue, `features.multi_agent`, is a single switch over five tools at once, not a per-tool control); `PermissionArgs` refuses `AllowedTools` outright.
 - `agentictest/` — a scripted fake binary used by unit tests to assert argv, environment, stdin, and working directory without spawning a real CLI; and `StandIn` (unix), a scripted provider that keeps its sessions on disk and saves and restores them.
 - `docs/adr/` (repository root) — architecture decision records. Read the relevant ADR before changing behavior it governs; each one records the rejected alternative, which is the reasoning a diff alone won't show.
+- `docs/ARCHITECTURE.md` and `docs/THREAT_MODEL.md` (repository root) — the package map with its invariants, and who and what is trusted. Read the first before moving a package boundary, the second before touching security.
 
 ## Conventions
 

@@ -2,11 +2,13 @@
 
 An Ambient run loads what the CLI loads when a person runs it in the same directory with the same
 environment: settings, skills, commands, agents, hooks, MCP servers and connectors. The library
-passes no flag that narrows this. An Isolated run reads no configuration.
+passes no flag that narrows this. An Isolated claudecode run reads no configuration. An Isolated codex run
+gets a constructed environment and the given token, and can still read the user's configuration and saved
+logins, which is an accepted limit.
 
 What an Ambient run finds is the caller's responsibility. The library does not inspect, filter or
 harden it. A caller that does not trust a
-working directory or a profile runs Isolated, or prepares what it hands over.
+working directory or a profile runs claudecode Isolated, or prepares what it hands over.
 
 ## Considered Options
 
